@@ -160,6 +160,62 @@ double nozzle_diameter(const std::string& variant)
     }
 }
 
+// Orca's dual-nozzle bed marks areas reachable by exactly one physical tool.
+void populate_tool_only_areas(const Slic3r::DynamicPrintConfig& config,
+                              MachineVariantOption& option)
+{
+    option.tool_only_regions = {};
+    const auto* nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
+    const auto* tool_areas = config.option<Slic3r::ConfigOptionPointsGroups>("extruder_printable_area");
+    const auto* bed = config.option<Slic3r::ConfigOptionPoints>("printable_area");
+    if (!nozzles || nozzles->size() != 2 || !tool_areas || tool_areas->size() != 2 || !bed)
+        return;
+
+    const auto polygon = [](const Slic3r::Pointfs& points) {
+        const double limit = Slic3r::unscale<double>(std::numeric_limits<coord_t>::max() / 4);
+        if (points.size() < 3 || std::any_of(points.begin(), points.end(), [limit](const auto& p) {
+                return !std::isfinite(p.x()) || !std::isfinite(p.y()) ||
+                    std::abs(p.x()) > limit || std::abs(p.y()) > limit;
+            }))
+            return Slic3r::Polygon{};
+        auto result = Slic3r::Polygon::new_scale(points);
+        result.make_counter_clockwise();
+        return result;
+    };
+    const auto bed_polygon = polygon(bed->values);
+    const std::array tools{polygon(tool_areas->values[0]), polygon(tool_areas->values[1])};
+    if (bed_polygon.area() <= 0 || tools[0].area() <= 0 || tools[1].area() <= 0)
+        return;
+
+    Slic3r::Polygons excluded;
+    if (const auto* exclusions = config.option<Slic3r::ConfigOptionPoints>("bed_exclude_area")) {
+        auto exclusion = polygon(exclusions->values);
+        if (exclusion.area() > 0)
+            excluded.push_back(std::move(exclusion));
+    }
+    const auto usable_bed = Slic3r::diff_ex(Slic3r::Polygons{bed_polygon}, excluded);
+    const auto to_mm = [](const Slic3r::Polygon& polygon) {
+        std::vector<PrintableAreaPoint> ring;
+        ring.reserve(polygon.points.size());
+        for (const auto& point : polygon.points)
+            ring.push_back({Slic3r::unscale<double>(point.x()), Slic3r::unscale<double>(point.y())});
+        return ring;
+    };
+    for (std::size_t tool = 0; tool < tools.size(); ++tool) {
+        const auto reachable = Slic3r::intersection_ex(usable_bed, Slic3r::Polygons{tools[tool]});
+        const auto exclusive = Slic3r::diff_ex(reachable, Slic3r::Polygons{tools[1 - tool]});
+        auto& regions = option.tool_only_regions[tool];
+        for (const auto& polygon : exclusive) {
+            ToolOnlyRegion region;
+            region.outline = to_mm(polygon.contour);
+            region.holes.reserve(polygon.holes.size());
+            for (const auto& hole : polygon.holes)
+                region.holes.push_back(to_mm(hole));
+            regions.push_back(std::move(region));
+        }
+    }
+}
+
 void populate_printable_volume(const Slic3r::DynamicPrintConfig& config,
                                MachineVariantOption& option)
 {
@@ -184,6 +240,7 @@ void populate_printable_volume(const Slic3r::DynamicPrintConfig& config,
     if (const auto* height = config.option<Slic3r::ConfigOptionFloat>("printable_height")) {
         option.printable_height = height->value;
     }
+    populate_tool_only_areas(config, option);
 }
 
 std::string resource_path(const fs::path& resource_root,
@@ -6502,8 +6559,13 @@ ConfigurationInstallResult Library::install_configuration(const ConfigurationSta
 }
 std::optional<ProjectMachine> Library::active_project_machine() const {
     if(!impl_->active->config)return std::nullopt;
-    if(!impl_->active->machine.model.id.empty())return impl_->active->machine;
-    auto machine=describe_project_machine(dynamic_config(impl_->active->config->snapshot()));
+    const auto config = dynamic_config(impl_->active->config->snapshot());
+    if (!impl_->active->machine.model.id.empty()) {
+        auto machine = impl_->active->machine;
+        populate_tool_only_areas(config, machine.variant);
+        return machine;
+    }
+    auto machine=describe_project_machine(config);
     machine.project_local=false;
     impl_->apply_installed_machine_capabilities(machine,impl_->active->selection);
     return machine;

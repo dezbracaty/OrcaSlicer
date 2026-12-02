@@ -30,6 +30,12 @@ struct PrintableAreaPoint
     double y{0.0};
 };
 
+struct ToolOnlyRegion
+{
+    std::vector<PrintableAreaPoint> outline;
+    std::vector<std::vector<PrintableAreaPoint>> holes;
+};
+
 struct MachineVariantOption
 {
     std::string id;
@@ -45,6 +51,8 @@ struct MachineVariantOption
     std::vector<int> toolhead_filament_capacity;
     std::vector<PrintableAreaPoint> printable_area;
     std::string printer_preset_id;
+    // Exclusive XY regions in plate millimetres, indexed by physical tool.
+    std::array<std::vector<ToolOnlyRegion>, 2> tool_only_regions;
 };
 
 struct MachineModelOption
