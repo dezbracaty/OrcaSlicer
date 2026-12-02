@@ -307,6 +307,45 @@ void apply_dynamic_presentation(SettingItem& item, const Slic3r::DynamicPrintCon
 
 } // namespace
 
+const std::vector<SettingPage>& preset_settings_layout()
+{
+    static const auto layout = [] {
+        std::vector<SettingPage> pages{
+#include "orca/SettingsLayout.inc"
+        };
+        const auto& definitions = catalog();
+        std::set<std::string> placed;
+        for (auto& page : pages) {
+            for (auto& section : page.sections) {
+                section.keys.erase(std::remove_if(section.keys.begin(), section.keys.end(), [&](const auto& key) {
+                    const auto* item = definitions.find(key);
+                    return !item || item->group != page.group || !placed.insert(key).second;
+                }), section.keys.end());
+            }
+            page.sections.erase(std::remove_if(page.sections.begin(), page.sections.end(),
+                [](const auto& section) { return section.keys.empty(); }), page.sections.end());
+        }
+        pages.erase(std::remove_if(pages.begin(), pages.end(),
+            [](const auto& page) { return page.sections.empty(); }), pages.end());
+
+        for (const auto group : {SettingGroup::Process, SettingGroup::Filament, SettingGroup::Printer}) {
+            SettingSection remainder{"unclassified", "Unclassified", {}};
+            for (const auto& item : definitions.items) {
+                if (item.group == group && !placed.count(item.key))
+                    remainder.keys.push_back(item.key);
+            }
+            if (remainder.keys.empty())
+                continue;
+            std::sort(remainder.keys.begin(), remainder.keys.end());
+            const auto after_group = std::find_if(pages.rbegin(), pages.rend(),
+                [group](const auto& page) { return page.group == group; }).base();
+            pages.insert(after_group, {group, "unclassified", "Unclassified", {std::move(remainder)}});
+        }
+        return pages;
+    }();
+    return layout;
+}
+
 class ConfigSnapshot::Impl
 {
 public:

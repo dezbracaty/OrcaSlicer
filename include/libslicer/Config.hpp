@@ -57,6 +57,25 @@ struct SettingItem
     bool overridden{false};
 };
 
+struct SettingSection
+{
+    std::string id;
+    std::string title;
+    std::vector<std::string> keys;
+};
+
+struct SettingPage
+{
+    SettingGroup group;
+    std::string id;
+    std::string title;
+    std::vector<SettingSection> sections;
+};
+
+// Stable IDs and presentation order for the editable FFF catalog.
+// Use Config::settings() to apply live visibility, level and scope.
+LIBSLICER_API const std::vector<SettingPage>& preset_settings_layout();
+
 struct ConfigDiagnostic
 {
     std::string key;
