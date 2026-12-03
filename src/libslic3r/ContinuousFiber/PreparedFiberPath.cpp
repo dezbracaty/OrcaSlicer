@@ -20,7 +20,7 @@ namespace Slic3r {
 // A positive certificate only: a connected box containing no polygon boundary
 // stays in the same interior region as its first point. Uncertain cases retain
 // the original Clipper check, including its boundary and length tolerances.
-static bool fiber_line_inside_boundary_disjoint_box(const Point& from, const Point& to,
+static bool line_inside_boundary_disjoint_box(const Point& from, const Point& to,
     const ExPolygons& areas)
 {
     if (areas.size() != 1 || !areas.front().holes.empty())
@@ -61,6 +61,16 @@ static bool fiber_line_inside_boundary_disjoint_box(const Point& from, const Poi
     return inside;
 }
 
+bool tool_area_contains_segment(const Point& from, const Point& to, const ExPolygons& area)
+{
+    if (area.empty())
+        return false;
+    if (from == to)
+        return std::any_of(area.begin(), area.end(), [&](const ExPolygon& region) { return region.contains(from); });
+    return line_inside_boundary_disjoint_box(from, to, area) ||
+           total_length(diff_pl(Polylines{Polyline(Points{from, to})}, area)) <= scale_(0.00001);
+}
+
 void FiberMachineMotionLimits::validate_move(const Vec3d& from, const Vec3d& to) const
 {
     if (tip_xy.empty() || !command_to_tip_offset.allFinite() ||
@@ -79,9 +89,12 @@ void FiberMachineMotionLimits::validate_move(const Vec3d& from, const Vec3d& to)
     }
     // Clipper treats an open line coincident with a polygon boundary as outside.
     // Include that boundary using one integer coordinate unit, not a user margin.
-    if (xy.front() != xy.back() &&
-        !fiber_line_inside_boundary_disjoint_box(xy.front(), xy.back(), line_xy) &&
-        total_length(diff_pl(Polylines{Polyline(std::move(xy))}, (line_xy.empty()?offset_ex(tip_xy, 1.0f):line_xy))) > scale_(0.00001))
+    if (xy.front() == xy.back())
+        return;
+    const bool entirely_inside = line_xy.empty() ?
+        tool_area_contains_segment(xy.front(), xy.back(), offset_ex(tip_xy, 1.f)) :
+        tool_area_contains_segment(xy.front(), xy.back(), line_xy);
+    if (!entirely_inside)
         throw std::runtime_error("Fiber motion crosses a configured machine exclusion area");
 }
 
