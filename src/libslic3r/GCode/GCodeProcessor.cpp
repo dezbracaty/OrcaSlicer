@@ -5,6 +5,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ContinuousFiber/PreparedFiberPath.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/format.hpp"
 #include "GCodeProcessor.hpp"
@@ -41,6 +42,10 @@ static const float DEFAULT_TOOLPATH_HEIGHT = 0.2f;
 static constexpr double INCHES_TO_MM = 25.4;
 static const float MMMIN_TO_MMSEC = 1.0f / 60.0f;
 static const float DRAW_ARC_TOLERANCE = 0.0125f;            //0.0125mm tolerance for drawing arc
+// Generated ordinary arcs may have rounded endpoints. Test chords against
+// the inward-offset area so flattening cannot hide an excursion.
+static constexpr double DEPOSITION_ARC_SAGITTA_MM = 0.001;
+static constexpr double DEPOSITION_ARC_RADIUS_TOLERANCE_MM = 0.002;
 
 static const float DEFAULT_ACCELERATION = 1500.0f; // Prusa Firmware 1_75mm_MK2
 static const float DEFAULT_RETRACT_ACCELERATION = 1500.0f; // Prusa Firmware 1_75mm_MK2
@@ -2467,8 +2472,81 @@ void GCodeProcessor::enable_stealth_time_estimator(bool enabled)
     m_time_processor.machines[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Stealth)].enabled = enabled;
 }
 
+void GCodeProcessor::enable_deposition_area_validation(const PrintConfig& config)
+{
+    const auto& areas = config.extruder_printable_area.values;
+    const auto count = std::min(config.nozzle_diameter.size(), areas.size());
+    if (config.nozzle_diameter.size() < 2 ||
+        std::none_of(areas.begin(), areas.begin() + count, [](const Pointfs& area) { return area.size() >= 3; }))
+        return;
+
+    m_deposition_areas.resize(count);
+    for (size_t logical = 0; logical < count; ++logical) {
+        if (areas[logical].size() < 3)
+            continue;
+        auto limits = fiber_machine_limits(config, unsigned(logical));
+        auto arc_interior = offset_ex(limits->tip_xy,
+            -float(scale_(DEPOSITION_ARC_SAGITTA_MM + DEPOSITION_ARC_RADIUS_TOLERANCE_MM)));
+        m_deposition_areas[logical] = {std::move(limits), std::move(arc_interior)};
+    }
+}
+
+void GCodeProcessor::validate_deposition(const Vec2d& from, const Vec2d& to,
+                                         const Vec2d& center, double sweep) const
+{
+    // Machine macros own their purge/wipe motion. The fiber planner already
+    // checks its frozen motion, including the non-depositing phases.
+    if (m_extrusion_role == erCustom || m_extrusion_role == erNone ||
+        m_virtual_flushing || m_fiber_process.inside())
+        return;
+    const int logical = get_extruder_id();
+    if (logical < 0 || size_t(logical) >= m_deposition_areas.size())
+        return;
+    const auto& area = m_deposition_areas[logical];
+    if (!area.limits)
+        return;
+
+    // Output XY is already local to the physical bed. The preview-only plate
+    // origin (m_x_offset, m_y_offset) is deliberately not used here.
+    const Vec2d& offset = area.limits->command_to_tip_offset;
+    const auto tip = [&](const Vec2d& command) {
+        return Point::new_scale(command.x() + offset.x(), command.y() + offset.y());
+    };
+    const auto outside = [&] {
+        const int physical = size_t(logical) < m_physical_extruder_map.size() ?
+            m_physical_extruder_map[logical] : logical;
+        throw Slic3r::SlicingError(format("T%1% deposition is outside the configured printable area (%2%, G-code line %3%).",
+            physical, ExtrusionEntity::role_to_string(m_extrusion_role), m_line_id));
+    };
+    Point last = tip(from);
+    if (sweep == 0.) {
+        if (!tool_area_contains_segment(last, tip(to), area.limits->line_xy))
+            outside();
+        return;
+    }
+
+    const Vec2d radial = from - center;
+    const double radius = radial.norm();
+    if (radius <= 0. || std::abs((to - center).norm() - radius) > DEPOSITION_ARC_RADIUS_TOLERANCE_MM)
+        outside();
+    const double step = 2. * std::acos(std::clamp(1. - DEPOSITION_ARC_SAGITTA_MM / radius, -1., 1.));
+    if (step <= 0. || std::abs(sweep) / step > 1000000.)
+        outside();
+    const size_t segments = std::max<size_t>(1, size_t(std::ceil(std::abs(sweep) / step)));
+    const double start = std::atan2(radial.y(), radial.x());
+    for (size_t i = 1; i <= segments; ++i) {
+        const double angle = start + sweep * (double(i) / double(segments));
+        const Point next = tip(i == segments ? to :
+            Vec2d(center + radius * Vec2d(std::cos(angle), std::sin(angle))));
+        if (!tool_area_contains_segment(last, next, area.arc_interior))
+            outside();
+        last = next;
+    }
+}
+
 void GCodeProcessor::reset()
 {
+    m_deposition_areas.clear();
     m_fiber_process = {};
     m_bound_filament.reset();
     m_units = EUnits::Millimeters;
@@ -3954,6 +4032,10 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         return;
 
     EMoveType type = move_type(delta_pos);
+    if (!m_deposition_areas.empty() && origin == G1DiscretizationOrigin::G1 && delta_pos[E] > 0. &&
+        (delta_pos[X] != 0. || delta_pos[Y] != 0.))
+        validate_deposition(Vec2d(m_start_position[X], m_start_position[Y]),
+                            Vec2d(m_end_position[X], m_end_position[Y]), Vec2d::Zero(), 0.);
     if (m_fiber_process.inside()) {
         const auto phase = m_fiber_process.phase;
         const bool xy = delta_pos[X] != 0 || delta_pos[Y] != 0;
@@ -4752,6 +4834,8 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
     const double travel_length = arc.travel_length();
     if (travel_length < 0.001)
         return;
+    if (!m_deposition_areas.empty() && extrusion.value_or(0.) > 0.)
+        validate_deposition(arc.start.head<2>(), arc.end.head<2>(), arc.center.head<2>(), arc.angle);
 
     auto adjust_target = [this, area_filament_cross_section](const AxisCoords& target, const AxisCoords& prev_position) {
         AxisCoords ret = target;
@@ -5579,6 +5663,12 @@ void GCodeProcessor::process_T(const std::string_view command)
     if (m_bound_filament) {
         if (eid != m_bound_physical || *m_bound_filament >= m_result.filaments_count)
             throw std::runtime_error("Tool command disagrees with frozen material binding");
+        if (!m_deposition_areas.empty()) {
+            const int logical = m_filament_maps.at(*m_bound_filament);
+            if (logical < 0 || size_t(logical) >= m_physical_extruder_map.size() ||
+                m_physical_extruder_map[logical] != int(eid))
+                throw Slic3r::SlicingError("Tool command disagrees with the printable area tool mapping.");
+        }
         process_filament_change(int(*m_bound_filament));
         m_bound_filament.reset();
         return;
