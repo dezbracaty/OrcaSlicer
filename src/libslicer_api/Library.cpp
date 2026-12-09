@@ -160,6 +160,62 @@ double nozzle_diameter(const std::string& variant)
     }
 }
 
+// Orca's dual-nozzle bed marks areas reachable by exactly one physical tool.
+void populate_tool_only_areas(const Slic3r::DynamicPrintConfig& config,
+                              MachineVariantOption& option)
+{
+    option.tool_only_regions = {};
+    const auto* nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
+    const auto* tool_areas = config.option<Slic3r::ConfigOptionPointsGroups>("extruder_printable_area");
+    const auto* bed = config.option<Slic3r::ConfigOptionPoints>("printable_area");
+    if (!nozzles || nozzles->size() != 2 || !tool_areas || tool_areas->size() != 2 || !bed)
+        return;
+
+    const auto polygon = [](const Slic3r::Pointfs& points) {
+        const double limit = Slic3r::unscale<double>(std::numeric_limits<coord_t>::max() / 4);
+        if (points.size() < 3 || std::any_of(points.begin(), points.end(), [limit](const auto& p) {
+                return !std::isfinite(p.x()) || !std::isfinite(p.y()) ||
+                    std::abs(p.x()) > limit || std::abs(p.y()) > limit;
+            }))
+            return Slic3r::Polygon{};
+        auto result = Slic3r::Polygon::new_scale(points);
+        result.make_counter_clockwise();
+        return result;
+    };
+    const auto bed_polygon = polygon(bed->values);
+    const std::array tools{polygon(tool_areas->values[0]), polygon(tool_areas->values[1])};
+    if (bed_polygon.area() <= 0 || tools[0].area() <= 0 || tools[1].area() <= 0)
+        return;
+
+    Slic3r::Polygons excluded;
+    if (const auto* exclusions = config.option<Slic3r::ConfigOptionPoints>("bed_exclude_area")) {
+        auto exclusion = polygon(exclusions->values);
+        if (exclusion.area() > 0)
+            excluded.push_back(std::move(exclusion));
+    }
+    const auto usable_bed = Slic3r::diff_ex(Slic3r::Polygons{bed_polygon}, excluded);
+    const auto to_mm = [](const Slic3r::Polygon& polygon) {
+        std::vector<PrintableAreaPoint> ring;
+        ring.reserve(polygon.points.size());
+        for (const auto& point : polygon.points)
+            ring.push_back({Slic3r::unscale<double>(point.x()), Slic3r::unscale<double>(point.y())});
+        return ring;
+    };
+    for (std::size_t tool = 0; tool < tools.size(); ++tool) {
+        const auto reachable = Slic3r::intersection_ex(usable_bed, Slic3r::Polygons{tools[tool]});
+        const auto exclusive = Slic3r::diff_ex(reachable, Slic3r::Polygons{tools[1 - tool]});
+        auto& regions = option.tool_only_regions[tool];
+        for (const auto& polygon : exclusive) {
+            ToolOnlyRegion region;
+            region.outline = to_mm(polygon.contour);
+            region.holes.reserve(polygon.holes.size());
+            for (const auto& hole : polygon.holes)
+                region.holes.push_back(to_mm(hole));
+            regions.push_back(std::move(region));
+        }
+    }
+}
+
 void populate_printable_volume(const Slic3r::DynamicPrintConfig& config,
                                MachineVariantOption& option)
 {
@@ -184,6 +240,7 @@ void populate_printable_volume(const Slic3r::DynamicPrintConfig& config,
     if (const auto* height = config.option<Slic3r::ConfigOptionFloat>("printable_height")) {
         option.printable_height = height->value;
     }
+    populate_tool_only_areas(config, option);
 }
 
 std::string resource_path(const fs::path& resource_root,
@@ -2489,6 +2546,8 @@ public:
     Slic3r::PresetBundle* installed_presets(const std::string& model, const std::string& variant) const;
     Slic3r::PresetBundle* complete_vendor(std::size_t index) const;
     Slic3r::PresetBundle* complete_presets(const std::string& model, const std::string& variant) const;
+    const Slic3r::Preset* installed_a500_project_printer(const Slic3r::DynamicPrintConfig& config) const;
+    Slic3r::DynamicPrintConfig legacy_a500_tool_options(const Slic3r::DynamicPrintConfig& config) const;
     const Slic3r::Preset* project_printer(const ConfigSelection&) const;
     std::vector<MachineModelOption> machines;
     std::vector<BuildPlateOption> build_plates;
@@ -4152,6 +4211,42 @@ Slic3r::PresetBundle* Library::Impl::installed_presets(const std::string& model,
         if (bundle->printers.find_system_preset_by_model_and_variant(model, variant))
             return bundle.get();
     return nullptr;
+}
+
+const Slic3r::Preset* Library::Impl::installed_a500_project_printer(const Slic3r::DynamicPrintConfig& config) const
+{
+    const auto model = option_value_at(config, "printer_model", 0);
+    const auto variant = option_value_at(config, "printer_variant", 0);
+    if (model != "CFSYS Alpha500 Printer" || variant != "0.4") return nullptr;
+    const auto* catalog = installed_presets(model, variant);
+    const auto* official = catalog ? catalog->printers.find_system_preset_by_model_and_variant(model, variant)
+                                   : nullptr;
+    return official && option_value_at(config, "printer_settings_id", 0) == official->name
+        ? official : nullptr;
+}
+
+Slic3r::DynamicPrintConfig Library::Impl::legacy_a500_tool_options(const Slic3r::DynamicPrintConfig& config) const
+{
+    using Slic3r::ConfigOptionStrings;
+    const auto* capabilities = config.option<ConfigOptionStrings>("toolhead_process_capabilities");
+    const auto* protocols = config.option<ConfigOptionStrings>("toolhead_fiber_protocol_id");
+    if (!capabilities ||
+        capabilities->values != std::vector<std::string>{"thermoplastic", "continuous_fiber"} ||
+        !protocols || protocols->values != std::vector<std::string>{"", "cfsys-v1"})
+        return {};
+    const auto* official = installed_a500_project_printer(config);
+    if (!official) return {};
+
+    // A project from the stock preset can carry its earlier hardware declaration.
+    // Preserve its selected materials, tool mapping and tuning.
+    Slic3r::DynamicPrintConfig options;
+    options.apply_only(official->config, {"toolhead_process_capabilities"});
+    const auto* sides = config.option<ConfigOptionStrings>("physical_tool_sides");
+    if (!sides || std::all_of(sides->values.begin(), sides->values.end(),
+                             [](const auto& side) { return side == "unknown"; })) {
+        options.apply_only(official->config, {"physical_tool_sides"});
+    }
+    return options;
 }
 
 Slic3r::PresetBundle* Library::Impl::complete_vendor(std::size_t index) const
@@ -6504,8 +6599,13 @@ ConfigurationInstallResult Library::install_configuration(const ConfigurationSta
 }
 std::optional<ProjectMachine> Library::active_project_machine() const {
     if(!impl_->active->config)return std::nullopt;
-    if(!impl_->active->machine.model.id.empty())return impl_->active->machine;
-    auto machine=describe_project_machine(dynamic_config(impl_->active->config->snapshot()));
+    const auto config = dynamic_config(impl_->active->config->snapshot());
+    if (!impl_->active->machine.model.id.empty()) {
+        auto machine = impl_->active->machine;
+        populate_tool_only_areas(config, machine.variant);
+        return machine;
+    }
+    auto machine=describe_project_machine(config);
     machine.project_local=false;
     impl_->apply_installed_machine_capabilities(machine,impl_->active->selection);
     return machine;
@@ -6802,11 +6902,26 @@ ProjectReadResult Library::read_project(const ProjectReadRequest& request, const
         const auto previous_plate_size=bed.native_plate_size ? *bed.native_plate_size : project_native_plate_size(current_machine.variant,captured_axes);
         DynamicPrintConfig resolved=current;
         bool is_project_file=false;
+        if (load_config && impl_->installed_a500_project_printer(loaded)) {
+            // A stock A500 project can be opened while another vendor is active.
+            // Use the installed catalog so both T1 material choices remain available.
+            const auto model = option_value_at(loaded, "printer_model", 0);
+            const auto variant = option_value_at(loaded, "printer_variant", 0);
+            if (!bundle.printers.find_system_preset_by_model_and_variant(model, variant)) {
+                if (const auto* catalog = impl_->complete_presets(model, variant))
+                    bundle = *catalog;
+            }
+        }
         if (!presets.empty() && load_config) {
             const auto changed=bundle.load_project_embedded_presets(presets,ForwardCompatibilitySubstitutionRule::Enable);
             if (!changed.empty()) diagnostic("project.preset_substitutions","Native Orca migrated embedded presets",{},"info");
         }
         if (load_config && !loaded.empty()) {
+            const auto tool_options = impl_->legacy_a500_tool_options(loaded);
+            if (!tool_options.empty()) {
+                loaded.apply(tool_options);
+                diagnostic("project.settings_migrated", "Updated legacy Alpha500 tool capabilities from the installed machine preset", {}, "info");
+            }
             restore_project_tower_modes(loaded, plates.size());
             DynamicPrintConfig config; config.apply(FullPrintConfig::defaults()); config+=std::move(loaded);
             for (const auto& problem:config.validate()) diagnostic("project.invalid_configuration",problem.second,problem.first);
@@ -6875,6 +6990,7 @@ ProjectReadResult Library::read_project(const ProjectReadRequest& request, const
                 }
             }
             bundle.load_config_model(filename,std::move(config),version);
+            if (!tool_options.empty()) bundle.printers.get_edited_preset().config.apply(tool_options);
             if (!imported_candidates.empty()) {
                 auto edited=bundle.prints.get_edited_preset();
                 imported_candidates.erase(edited.name);
@@ -7509,6 +7625,11 @@ ProjectImportResult Library::import_project(const ProjectImportRequest& request,
                          std::find(inherited_presets.begin(), inherited_presets.end(), official->name) != inherited_presets.end()) &&
                         (printer_model.empty() || printer_model == machine->id) &&
                         (printer_variant.empty() || printer_variant == variant->id);
+                    const auto tool_options = impl_->legacy_a500_tool_options(config);
+                    if (!tool_options.empty()) {
+                        config.apply(tool_options);
+                        result.diagnostics.push_back({"config", "Updated legacy Alpha500 tool capabilities from the installed machine preset", true});
+                    }
                     for (const char *key : {"toolchange_z_lift", "part_cooling_fan_index"}) {
                         if (config.has(key)) continue;
                         if (known_lineage) {
@@ -7539,6 +7660,7 @@ ProjectImportResult Library::import_project(const ProjectImportRequest& request,
                     Slic3r::DynamicPrintConfig machine_output_options;
                     machine_output_options.apply_only(resolved_config,
                         {"toolchange_z_lift", "part_cooling_fan_index"}, true);
+                    machine_output_options.apply(tool_options);
                     candidate_bundle.load_config_model(
                         request.path, std::move(resolved_config), file_version);
                     candidate_bundle.printers.get_edited_preset().config.apply(machine_output_options);

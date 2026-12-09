@@ -1383,6 +1383,14 @@ TEST_CASE("CFSYS physical tool ownership is independent of material order", "[Co
         config.filament_map.values[0] = 1;
         CHECK_THROWS(validate_material_tool_bindings(config));
     }
+    SECTION("dual-capability T1 accepts either material while keeping its fiber protocol") {
+        config.toolhead_process_capabilities.values[1] = "thermoplastic+continuous_fiber";
+        CHECK_NOTHROW(validate_material_tool_bindings(config));
+        config.toolhead_fiber_e_units_per_mm.values[1] = 2;
+        CHECK_THROWS(validate_material_tool_bindings(config));
+        config.filament_process_type.values[2] = "thermoplastic";
+        CHECK_NOTHROW(validate_material_tool_bindings(config));
+    }
     SECTION("fiber cannot use T0") {
         config.filament_map.values[2] = 2;
         CHECK_THROWS(resolve_fiber_tool(config, 2));

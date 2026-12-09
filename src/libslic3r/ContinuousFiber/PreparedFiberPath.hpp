@@ -195,6 +195,9 @@ struct FiberMachineMotionLimits {
         EMovePathType type = EMovePathType::Linear_move, const Vec2d& center = Vec2d::Zero()) const;
 };
 
+// The caller supplies a scaled, boundary-inclusive working area.
+bool tool_area_contains_segment(const Point& from, const Point& to, const ExPolygons& area);
+
 struct FrozenFiberCommands {
     std::vector<FrozenFiberSpan> spans;
     std::vector<FrozenFiberArc> arcs;

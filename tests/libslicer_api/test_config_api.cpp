@@ -1791,10 +1791,11 @@ TEST_CASE("CFSYS material slots are explicitly owned by physical tools", "[libsl
     CHECK(contains(activated.view.filament_slots[0].compatible_presets, "CFSYS PLA"));
     CHECK_FALSE(contains(activated.view.filament_slots[0].compatible_presets, "CFSYS CCF"));
     CHECK(contains(activated.view.filament_slots[1].compatible_presets, "CFSYS CCF"));
-    CHECK_FALSE(contains(activated.view.filament_slots[1].compatible_presets, "CFSYS PLA"));
+    CHECK(contains(activated.view.filament_slots[1].compatible_presets, "CFSYS PLA"));
+    CHECK(activated.view.filament_slots[0].physical_tool_side == "right");
+    CHECK(activated.view.filament_slots[1].physical_tool_side == "left");
     const auto initial_revision = activated.view.revision;
     CHECK_FALSE(library->set_active_filament_preset(0, "CFSYS CCF").success);
-    CHECK_FALSE(library->set_active_filament_preset(1, "CFSYS PLA").success);
     CHECK_FALSE(library->add_active_filament(1).success);
     CHECK_FALSE(library->add_active_filament(0, "CFSYS CCF").success);
     CHECK_FALSE(library->resize_active_filament_slots(3).success);
@@ -1825,7 +1826,20 @@ TEST_CASE("CFSYS material slots are explicitly owned by physical tools", "[libsl
         REQUIRE(reordered.success);
         CHECK(second->active_config_snapshot()->value("filament_map") == "1,1,2");
         CHECK(reordered.view.filament_slots[2].physical_tool_index == 1);
-        CHECK_FALSE(second->set_active_filament_preset(2, "CFSYS PLA").success);
+    }
+
+    SECTION("ordinary PLA and fiber use the same printer and physical owners") {
+        selection.process_preset_id = "0.20mm Standard @CFSYS";
+        REQUIRE(library->activate_config(selection).success);
+        const auto changed = library->set_active_filament_preset(1, "CFSYS PLA");
+        REQUIRE(changed.success);
+        CHECK(changed.view.selection.printer_preset_id == activated.view.selection.printer_preset_id);
+        CHECK(changed.view.selection.filament_physical_tools == std::vector<unsigned>{0, 1});
+        CHECK(library->active_config_snapshot()->value("filament_process_type") == "thermoplastic;thermoplastic");
+        CHECK(library->active_config_snapshot()->value("toolhead_fiber_protocol_id") == ";cfsys-v1");
+        CHECK(library->validate_active_config().empty());
+        REQUIRE(library->set_active_filament_preset(1, "CFSYS CCF").success);
+        CHECK(library->active_config_snapshot()->value("filament_process_type") == "thermoplastic;continuous_fiber");
     }
 }
 

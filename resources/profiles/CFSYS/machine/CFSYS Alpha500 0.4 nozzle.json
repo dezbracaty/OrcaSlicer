@@ -8,21 +8,18 @@
   "instantiation": "true",
   "inherits": "fdm_klipper_common",
   "printer_model": "CFSYS Alpha500 Printer",
+  "toolhead_process_capabilities": ["thermoplastic", "thermoplastic+continuous_fiber"],
+  "physical_tool_sides": ["right", "left"],
   "emit_machine_limits_to_gcode": "1",
 
 "deretraction_speed": [
         "30",
         "30"
 ],
-"bed_exclude_area": [
-  "0x350",
-  "27x350",
-  "27x0",
-  "392x0",
-  "392x350",
-  "435x350",
-  "435x-1",
-  "0x-1"
+"bed_exclude_area": [],
+"extruder_printable_area": [
+  "27x0,435x0,435x355,0x355,0x350,27x350",
+  "0x0,392x0,392x350,435x350,435x355,0x355"
 ],
 "bed_mesh_max": "408,350",
 "bed_mesh_probe_distance": "67,57",
