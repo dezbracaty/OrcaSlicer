@@ -154,7 +154,12 @@ void validate_material_tool_bindings(const GCodeConfig& config)
         std::find(config.filament_process_type.values.begin(), config.filament_process_type.values.end(),
                   "continuous_fiber") == config.filament_process_type.values.end()) return;
     if (cfsys && (config.physical_extruder_map.size() != 2 ||
-        config.toolhead_process_capabilities.values != std::vector<std::string>{"thermoplastic", "continuous_fiber"}))
+        std::count(config.physical_extruder_map.values.begin(), config.physical_extruder_map.values.end(), 0) != 1 ||
+        std::count(config.physical_extruder_map.values.begin(), config.physical_extruder_map.values.end(), 1) != 1 ||
+        !tool_accepts_process(config, 0, "thermoplastic") ||
+        tool_accepts_process(config, 0, "continuous_fiber") ||
+        !tool_accepts_process(config, 1, "continuous_fiber") ||
+        config.toolhead_fiber_protocol_id.values != std::vector<std::string>{"", "cfsys-v1"}))
         throw std::invalid_argument("CFSYS requires thermoplastic T0 and continuous-fiber T1");
     if (config.filament_map.size() != config.filament_diameter.size() ||
         config.filament_process_type.size() != config.filament_diameter.size())
@@ -171,7 +176,7 @@ void validate_material_tool_bindings(const GCodeConfig& config)
         if (physical < 0 || !tool_accepts_process(config, unsigned(physical), config.filament_process_type.values[filament]))
             throw std::invalid_argument("Material " + std::to_string(filament) + " is incompatible with physical tool " + std::to_string(physical));
         if (is_fiber_filament(config, unsigned(filament))) {
-            if (config.toolhead_process_capabilities.values[physical] == "thermoplastic+continuous_fiber")
+            if (!cfsys && config.toolhead_process_capabilities.values[physical] == "thermoplastic+continuous_fiber")
                 resolve_fiber_tool_binding(config, unsigned(filament));
             else
                 resolve_fiber_tool(config, unsigned(filament));
