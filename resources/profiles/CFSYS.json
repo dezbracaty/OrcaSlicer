@@ -110,6 +110,10 @@
             "sub_path": "filament/CFSYS PA-CF.json"
         },
         {
+            "name": "CFSYS PC",
+            "sub_path": "filament/CFSYS PC.json"
+        },
+        {
             "name": "CFSYS CCF",
             "sub_path": "filament/CFSYS CCF.json"
         },
