@@ -12,6 +12,7 @@
 #include <array>
 #include <vector>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <optional>
@@ -19,6 +20,7 @@
 namespace Slic3r {
 
 class Print;
+struct FiberMachineMotionLimits;
 
 // slice warnings enum strings
 #define NOZZLE_HRC_CHECKER                                          "the_actual_nozzle_hrc_smaller_than_the_required_nozzle_hrc"
@@ -792,6 +794,13 @@ class Print;
         ExtruderTemps m_filament_nozzle_temp_first_layer;
         std::vector<int> m_physical_extruder_map;
         bool m_manual_filament_change;
+        struct DepositionArea {
+            std::shared_ptr<const FiberMachineMotionLimits> limits;
+            ExPolygons arc_interior;
+        };
+        std::vector<DepositionArea> m_deposition_areas;
+        void validate_deposition(const Vec2d& from, const Vec2d& to, const Vec2d& center,
+                                 double sweep) const;
 
         //BBS: x, y offset for gcode generated
         double          m_x_offset{ 0 };
@@ -882,6 +891,7 @@ class Print;
                                               const std::vector<std::set<int>>& unprintable_filament_types );
         void apply_config(const PrintConfig& config);
         void set_print(Print* print) { m_print = print; }
+        void enable_deposition_area_validation(const PrintConfig& config);
 
         DynamicConfig export_config_for_render() const;
 
