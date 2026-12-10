@@ -54,7 +54,6 @@
 #include "Time.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
 #include <Eigen/Geometry>
-#include <Shiny/ShinyMacros.h>
 #include <algorithm>
 #include <cctype>
 #include <boost/algorithm/string/predicate.hpp>
@@ -126,7 +125,6 @@
     using slic3r_tbb_filtermode = tbb::filter;
 #endif
 
-#include <Shiny/Shiny.h>
 #include <stdio.h>
 
 

@@ -3,11 +3,41 @@
 #include <assert.h>
 #include <math.h>
 #include "FlushVolPredictor.hpp"
-#include "slic3r/Utils/ColorSpaceConvert.hpp"
 #include "FlushVolCalc.hpp"
 
 
 namespace Slic3r {
+
+// The flush calculator needs this pure conversion from the official GUI utility.
+// Keep the original arithmetic here so the static kernel has no wxWidgets dependency.
+static void RGB2HSV(float r, float g, float b, float* h, float* s, float* v)
+{
+    float Cmax = std::max(std::max(r, g), b);
+    float Cmin = std::min(std::min(r, g), b);
+    float delta = Cmax - Cmin;
+
+    if (std::abs(delta) < 0.001) {
+        *h = 0.f;
+    }
+    else if (Cmax == r) {
+        *h = 60.f * fmod((g - b) / delta, 6.f);
+    }
+    else if (Cmax == g) {
+        *h = 60.f * ((b - r) / delta + 2);
+    }
+    else {
+        *h = 60.f * ((r - g) / delta + 4);
+    }
+
+    if (std::abs(Cmax) < 0.001) {
+        *s = 0.f;
+    }
+    else {
+        *s = delta / Cmax;
+    }
+
+    *v = Cmax;
+}
 
 const int g_min_flush_volume_from_support = 700;
 const int g_flush_volume_to_support = 230;

@@ -1,5 +1,4 @@
 #include "GCodeReader.hpp"
-#include <Shiny/ShinyMacros.h>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/log/trivial.hpp>
@@ -19,7 +18,6 @@
 #include "LocalesUtils.hpp"
 #include "libslic3r.h"
 
-#include <Shiny/Shiny.h>
 #include <fast_float/fast_float.h>
 #include <memory>
 #include <utility>

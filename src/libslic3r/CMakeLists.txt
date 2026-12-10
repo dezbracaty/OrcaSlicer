@@ -688,7 +688,6 @@ if (WIN32)
 endif()
 
 # Find the OCCT and related libraries
-set(OpenCASCADE_DIR "${CMAKE_PREFIX_PATH}/lib/cmake/occt")
 find_package(OpenCASCADE REQUIRED)
 target_include_directories(libslic3r SYSTEM PUBLIC ${OpenCASCADE_INCLUDE_DIR})
 
@@ -811,9 +810,6 @@ if(WIN32)
     target_link_libraries(libslic3r PRIVATE Psapi.lib bcrypt.lib)
 endif()
 
-if(SLIC3R_PROFILE)
-    target_link_libraries(libslic3r PRIVATE Shiny)
-endif()
 
 if (WIN32)
     # Public, since BlacklistedLibraryCheck.hpp includes windows.h. Empty
@@ -823,5 +819,7 @@ if (WIN32)
 endif ()
 
 if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
+    # NanoSVG's implementation must precede any declaration-only include in the PCH.
+    set_source_files_properties(NSVGUtils.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     add_precompiled_header(libslic3r pchheader.hpp FORCEINCLUDE)
 endif ()

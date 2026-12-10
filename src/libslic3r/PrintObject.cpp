@@ -42,7 +42,6 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
-#include <Shiny/ShinyMacros.h>
 #include <boost/date_time/posix_time/ptime.hpp>
 #include <boost/date_time/posix_time/posix_time_types.hpp>
 #include <array>
@@ -81,7 +80,6 @@
 #include <tbb/spin_mutex.h>
 #include <tbb/concurrent_unordered_set.h>
 
-#include <Shiny/Shiny.h>
 #include <vector>
 #include <tbb/concurrent_unordered_map.h>
 #include "ExtrusionEntityCollection.hpp"
