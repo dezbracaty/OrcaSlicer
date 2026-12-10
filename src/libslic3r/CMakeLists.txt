@@ -664,7 +664,7 @@ endif ()
 
 # Lets CGAL algorithms given CGAL::Parallel_if_available_tag run on TBB.
 target_compile_definitions(libslic3r_cgal PRIVATE CGAL_LINKED_WITH_TBB)
-target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} admesh libigl mcut boost_libs TBB::tbb)
+target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} admesh libigl mcut boost_libs TBB::tbb cereal::cereal OpenSSL::Crypto)
 
 if (MSVC AND "${CMAKE_SIZEOF_VOID_P}" STREQUAL "4") # 32 bit MSVC workaround
     target_compile_definitions(libslic3r_cgal PRIVATE CGAL_DO_NOT_USE_MPZF)
@@ -769,12 +769,14 @@ target_link_libraries(libslic3r
         miniz
         opencv_world
         assimp::assimp
+        cereal::cereal
+        OpenSSL::Crypto
     PRIVATE
+        ${_cgal_tgt}
         ${CMAKE_DL_LIBS}
         ${EXPAT_LIBRARIES}
         ${OCCT_LIBS}
         boost_libs
-        cereal::cereal
         Clipper2
         draco::draco
         glu-libtess
@@ -789,7 +791,6 @@ target_link_libraries(libslic3r
         TBB::tbb
         TBB::tbbmalloc
         ZLIB::ZLIB
-        OpenSSL::Crypto
     )
 
 if (APPLE)
