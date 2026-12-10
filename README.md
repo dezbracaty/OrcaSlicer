@@ -26,3 +26,14 @@ preparation. Supply machine paths through cache parameters or a local user prese
 Profiles and runtime data remain in `resources`. Consumers must set the resource
 directory using the existing kernel API. No desktop application, SDK facade,
 installer, deployment or application acceptance result is produced here.
+
+An optional kernel-only cube slicing smoke test uses the same build:
+
+```sh
+cmake --preset macos-arm64-release -DLIBSLICER_BUILD_SMOKE=ON -DCMAKE_PREFIX_PATH="<dependency install prefixes>"
+cmake --build --preset macos-arm64-release --target libslicer_smoke
+ctest --test-dir build-libslicer/release/arm64 -C Release -R '^headless_slicing_smoke$' --output-on-failure
+```
+
+It exports G-code using the existing `Print` pipeline and the checkout's resources.
+It does not enable the original GUI-dependent test suites or provide App acceptance.

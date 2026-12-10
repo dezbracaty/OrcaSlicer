@@ -231,3 +231,12 @@ add_subdirectory(src/libslic3r)
 
 set_target_properties(libslic3r PROPERTIES OUTPUT_NAME libslicer)
 add_custom_target(libslicer DEPENDS libslic3r)
+
+option(LIBSLICER_BUILD_SMOKE "Build the standalone slicing smoke test" OFF)
+if(LIBSLICER_BUILD_SMOKE)
+    enable_testing()
+    add_executable(libslicer_smoke tests/fff_print/test_headless_smoke.cpp)
+    target_link_libraries(libslicer_smoke PRIVATE libslic3r)
+    add_test(NAME headless_slicing_smoke COMMAND libslicer_smoke
+        "${SLIC3R_RESOURCES_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/headless-smoke.gcode")
+endif()
