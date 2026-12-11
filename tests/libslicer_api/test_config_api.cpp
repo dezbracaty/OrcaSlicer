@@ -1334,6 +1334,7 @@ TEST_CASE("mixed-capability fiber exports preserve every physical tool ID", "[li
         {"filament_colour", "#F28E2B;#4E79A7;#59A14F;#B07AA1;#EDC948;#E15759"},
         {"generate_reinforced_perimeters", "1"}, {"outer_reinforced_perimeters_counts", "1"},
         {"reinforced_perimeters_filament", std::to_string(fiber_tool+1)},
+        {"deretraction_speed", "0,0,0,0,0,0"},
         {"top_shell_layers", "1"}, {"bottom_shell_layers", "1"},
         {"top_shell_thickness", "0"}, {"bottom_shell_thickness", "0"},
         {"fiber_contour_layer_interval", "1"}, {"fiber_infill_layer_interval", "1"}, {"fiber_minimum_path_length", "2"}
@@ -1355,39 +1356,33 @@ TEST_CASE("mixed-capability fiber exports preserve every physical tool ID", "[li
     std::error_code remove_error;
     std::filesystem::remove(output, remove_error);
     request.output_gcode_path = output.string();
-    // P3 declares the shared-channel protocol on T5 only. Other docks may
-    // select fiber material, but cannot export without an execution protocol.
-    const auto unconfigured = library->slice(request);
-    std::string readiness_diagnostics;
-    for (const auto& issue : unconfigured.diagnostics) readiness_diagnostics += issue.message + "\n";
-    INFO("unconfigured P3: " << readiness_diagnostics);
-    if (fiber_tool == 5) {
-        REQUIRE(unconfigured.success);
-        REQUIRE(unconfigured.preview);
-        size_t p3_fiber_segments = 0;
-        for (const auto& segment : unconfigured.preview->segments)
-            if (segment.deposition == libslicer::ToolpathDepositionKind::ContinuousFiberPowered ||
-                segment.deposition == libslicer::ToolpathDepositionKind::ContinuousFiberPassive) {
-                ++p3_fiber_segments;
-                CHECK(segment.tool_id == 5);
-                CHECK(segment.filament_id == 5);
-            }
-        REQUIRE(p3_fiber_segments > 0);
-        CHECK(unconfigured.preview->statistics.total_fiber_feed_mm > 0);
+    const auto p3_slice = library->slice(request);
+    for (const auto& issue : p3_slice.diagnostics) UNSCOPED_INFO(issue.message);
+    REQUIRE(p3_slice.success);
+    REQUIRE(p3_slice.preview);
+    size_t p3_fiber_segments = 0;
+    for (const auto& segment : p3_slice.preview->segments)
+        if (segment.deposition == libslicer::ToolpathDepositionKind::ContinuousFiberPowered ||
+            segment.deposition == libslicer::ToolpathDepositionKind::ContinuousFiberPassive) {
+            ++p3_fiber_segments;
+            CHECK(segment.tool_id == fiber_tool);
+            CHECK(segment.filament_id == fiber_tool);
+        }
+    REQUIRE(p3_fiber_segments > 0);
+    CHECK(p3_slice.preview->statistics.total_fiber_feed_mm > 0);
+    {
         std::ifstream generated(output);
         REQUIRE(generated.good());
         const std::string gcode((std::istreambuf_iterator<char>(generated)), {});
-        CHECK(gcode.find("; filament_diameter: 1.75,1.75,1.75,1.75,1.75,0.4\n") != std::string::npos);
+        const auto diameters = request.config.value("filament_diameter");
+        REQUIRE(diameters);
+        CHECK(gcode.find("; filament_diameter: " + *diameters + "\n") != std::string::npos);
         CHECK(gcode.find(";FIBER_CUT\nM400\nS0\nM400\n") != std::string::npos);
         CHECK(gcode.find("G1 E0 F0") == std::string::npos);
-        CHECK(gcode.find(";P3_TOOLCHANGE_BEGIN\nM400\n;TOOL_BINDING filament=5 physical=5\nT5\nM109 S") != std::string::npos);
-    } else {
-        CHECK_FALSE(unconfigured.success);
-        CHECK_FALSE(std::filesystem::exists(output));
-        CHECK(std::any_of(unconfigured.diagnostics.begin(), unconfigured.diagnostics.end(), [](const auto& issue) {
-            return issue.message.find("no fiber cut command") != std::string::npos ||
-                issue.message.find("Missing continuous-fiber protocol") != std::string::npos;
-        }));
+        CHECK(gcode.find("G1 E0.4 F1800") != std::string::npos);
+        const auto dock = std::to_string(fiber_tool);
+        CHECK(gcode.find(";P3_TOOLCHANGE_BEGIN\nM400\n;TOOL_BINDING filament=" + dock +
+                         " physical=" + dock + "\nT" + dock + "\nM109 S") != std::string::npos);
     }
 
     // Explicit software fixture, not P3 firmware acceptance: independent
