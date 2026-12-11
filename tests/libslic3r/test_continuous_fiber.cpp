@@ -1413,7 +1413,7 @@ TEST_CASE("fiber script boundary rejects unknown macros and unowned E", "[Contin
     CHECK_THROWS(validate_fiber_cut_event("M42 P4 S255 E10\nG4 P100"));
 }
 
-TEST_CASE("P3 fiber binds T5 while retaining shared channel semantics", "[ContinuousFiber][p3][protocol]")
+TEST_CASE("P3 fiber binds any dock while retaining shared channel semantics", "[ContinuousFiber][p3][protocol]")
 {
     PrintConfig config;
     config.gcode_flavor.value = gcfKlipper;
@@ -1444,10 +1444,18 @@ TEST_CASE("P3 fiber binds T5 while retaining shared channel semantics", "[Contin
         config.toolhead_fiber_e_units_per_mm.values[5] = 2;
         CHECK_THROWS(resolve_fiber_tool(config,5));
     }
-    SECTION("another dock cannot claim the T5 protocol") {
-        config.filament_process_type.values[4] = "continuous_fiber";
-        config.toolhead_fiber_protocol_id.values[4] = "p3-shared-e-v1";
-        CHECK_THROWS(resolve_fiber_tool(config,4));
+    SECTION("older projects can use all six docks with the declaration on T5") {
+        const unsigned dock = GENERATE(0u, 1u, 2u, 3u, 4u, 5u);
+        config.filament_process_type.values[5] = "thermoplastic";
+        config.filament_process_type.values[dock] = "continuous_fiber";
+        const auto tool = resolve_fiber_tool(config, dock);
+        CHECK(tool.physical_tool_id == dock);
+        CHECK(tool.protocol == FiberMachineProtocol::P3SharedE);
+    }
+    SECTION("a legacy declaration does not supply an unconfigured E scale") {
+        config.filament_process_type.values[0] = "continuous_fiber";
+        config.toolhead_fiber_e_units_per_mm.values[0] = 2.;
+        CHECK_THROWS(resolve_fiber_tool(config, 0));
     }
 }
 

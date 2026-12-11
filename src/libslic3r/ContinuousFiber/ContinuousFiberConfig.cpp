@@ -195,7 +195,10 @@ ResolvedFiberTool resolve_fiber_tool(const GCodeConfig& config, unsigned filamen
     if (size_t(physical) >= config.toolhead_fiber_e_units_per_mm.values.size() ||
         size_t(physical) >= config.toolhead_fiber_protocol_id.values.size())
         throw std::invalid_argument("Missing physical fiber tool protocol or E units");
-    const auto& protocol = config.toolhead_fiber_protocol_id.values[physical];
+    auto protocol = config.toolhead_fiber_protocol_id.values[physical];
+    // Older P3 projects declare the shared hardware protocol only on T5.
+    if (protocol.empty() && fiber_machine_protocol(config) == FiberMachineProtocol::P3SharedE)
+        protocol = "p3-shared-e-v1";
     if (protocol.empty())
         throw std::invalid_argument("Missing continuous-fiber protocol for physical tool " + std::to_string(physical));
     if (protocol != "linear-e-v1" && protocol != "cfsys-v1" && protocol != "p3-shared-e-v1")
@@ -204,17 +207,20 @@ ResolvedFiberTool resolve_fiber_tool(const GCodeConfig& config, unsigned filamen
     if (!std::isfinite(units) || units <= 0)
         throw std::invalid_argument("Invalid physical fiber E units/mm");
     // The device contract fixes physical T1, not the material's list position.
-    if (protocol == "cfsys-v1" && (config.gcode_flavor != gcfKlipper || units != 1.0 ||
-        physical != 1))
-        throw std::invalid_argument("CFSYS requires physical fiber T1 with linear millimeter E");
+    if (protocol == "cfsys-v1") {
+        if (config.gcode_flavor != gcfKlipper || units != 1.0 || physical != 1)
+            throw std::invalid_argument("CFSYS requires physical fiber T1 with linear millimeter E");
+        tool.protocol = FiberMachineProtocol::Cfsys;
+    }
     if (protocol == "p3-shared-e-v1") {
+        tool.protocol = FiberMachineProtocol::P3SharedE;
         // Sharing E/heater state does not make P3's six nozzle docks a
         // single-nozzle MMU. That flag also enables MMU unloading/loading.
         if (config.gcode_flavor != gcfKlipper || config.single_extruder_multi_material.value ||
             !config.filament_slots_bound_to_physical_tools.value ||
             config.physical_extruder_map.values != std::vector<int>{0,1,2,3,4,5} ||
-            physical != 5 || units != 1.0 || !config.use_relative_e_distances.value)
-            throw std::invalid_argument("P3 fiber requires multi-nozzle shared-channel Klipper, six bound docks, physical T5 and relative linear millimeter E");
+            units != 1.0 || !config.use_relative_e_distances.value)
+            throw std::invalid_argument("P3 fiber requires multi-nozzle shared-channel Klipper, six bound docks and relative linear millimeter E");
         if (std::find(config.toolhead_fiber_protocol_id.values.begin(),
                       config.toolhead_fiber_protocol_id.values.end(), "cfsys-v1") !=
             config.toolhead_fiber_protocol_id.values.end())

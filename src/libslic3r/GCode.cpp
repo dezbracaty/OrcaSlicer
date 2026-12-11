@@ -2112,8 +2112,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
             if (const auto* fiber = dynamic_cast<const ExtrusionFiberPath*>(&entity)) {
                 fiber->validate_derived_view();
                 const auto tool = resolve_fiber_tool(print->config(), fiber->prepared_path()->logical_filament_id);
-                if ((print->config().toolhead_fiber_protocol_id.values[tool.physical_tool_id] == "cfsys-v1" ||
-                     print->config().toolhead_fiber_protocol_id.values[tool.physical_tool_id] == "p3-shared-e-v1") &&
+                if (tool.protocol != FiberMachineProtocol::LinearE &&
                     print->config().enable_pressure_advance.get_at(tool.logical_filament_id) &&
                     print->config().pressure_advance.get_at(tool.logical_filament_id) != 0.0)
                     throw std::runtime_error("Fiber protocol requires pressure_advance=0 for used filament " +
@@ -6449,8 +6448,7 @@ std::string GCode::ensure_fiber_pressure_advance_zero()
     if (m_fiber_pa_zero_established || !m_writer.filament())
         return {};
     const auto tool = resolve_fiber_tool(m_config, m_writer.filament()->id());
-    if (m_config.toolhead_fiber_protocol_id.values[tool.physical_tool_id] != "cfsys-v1" &&
-        m_config.toolhead_fiber_protocol_id.values[tool.physical_tool_id] != "p3-shared-e-v1")
+    if (tool.protocol == FiberMachineProtocol::LinearE)
         return {};
     // SET_PRESSURE_ADVANCE targets Klipper's active hotend. The tool-change
     // macro must activate the bound fiber tool before this command.
@@ -8667,10 +8665,24 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     //Orca: Ignore change_filament_gcode if is the first call for a tool change and manual_filament_change is enabled
     if ((!change_filament_gcode.empty() || !toolchange_lift.empty()) && !(m_config.manual_filament_change.value && m_toolchange_count == 1)) {
         dyn_config.set_key_value("toolchange_z", new ConfigOptionFloat(print_z));
+        const bool p3_fiber = m_has_fiber_execution && fiber_machine_protocol(m_config) == FiberMachineProtocol::P3SharedE;
+        if (p3_fiber && !is_fiber_filament(m_config, new_filament_id) &&
+            m_config.deretraction_speed.get_at(new_filament_id) <= 0.) {
+            // Match the native unretraction fallback when returning to a plastic dock.
+            const auto& extruders = m_writer.extruders();
+            const auto next = std::find_if(extruders.begin(), extruders.end(),
+                [new_filament_id](const Extruder& extruder) { return extruder.id() == new_filament_id; });
+            if (next != extruders.end()) {
+                auto speeds = m_config.deretraction_speed.values;
+                speeds.resize(m_config.filament_diameter.size(), m_config.deretraction_speed.get_at(0));
+                speeds[new_filament_id] = next->deretract_speed();
+                dyn_config.set_key_value("deretraction_speed", new ConfigOptionFloats(speeds));
+            }
+        }
 
         toolchange_gcode_parsed = toolchange_lift + placeholder_parser_process("change_filament_gcode", change_filament_gcode, new_filament_id, &dyn_config);
         check_add_eol(toolchange_gcode_parsed);
-        if (m_has_fiber_execution && fiber_machine_protocol(m_config) == FiberMachineProtocol::P3SharedE) {
+        if (p3_fiber) {
             // The custom P3 T command suppresses Writer's duplicate command
             // below, including its TOOL_BINDING marker. Bind at the actual
             // dock selection, before any plastic prime in the same template,
