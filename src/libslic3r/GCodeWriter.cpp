@@ -20,17 +20,15 @@
 namespace Slic3r {
 
 namespace {
-Vec3d to_machine_coordinates(const Vec3d& oriented, double x_offset, double y_offset,
-    const std::optional<BeltCoordinateSystem>& belt)
+Vec3d to_machine_coordinates(const Vec3d& oriented, double x_offset, double y_offset)
 {
     const Vec3d point_on_plate(oriented.x() - x_offset, oriented.y() - y_offset, oriented.z());
-    return belt ? belt->oriented_to_machine(point_on_plate) : point_on_plate;
+    return point_on_plate;
 }
 
-Vec3d to_oriented_coordinates(const Vec3d& machine, double x_offset, double y_offset,
-    const std::optional<BeltCoordinateSystem>& belt)
+Vec3d to_oriented_coordinates(const Vec3d& machine, double x_offset, double y_offset)
 {
-    Vec3d oriented = belt ? belt->world_to_oriented(belt->machine_to_world(machine)) : machine;
+    Vec3d oriented = machine;
     oriented.x() += x_offset;
     oriented.y() += y_offset;
     return oriented;
@@ -60,12 +58,12 @@ bool GCodeWriter::supports_separate_travel_acceleration(GCodeFlavor flavor)
 
 Vec3d GCodeCoordinateTransform::machine(const Vec3d &oriented_position) const
 {
-    return to_machine_coordinates(oriented_position, xy_offset.x(), xy_offset.y(), belt);
+    return to_machine_coordinates(oriented_position, xy_offset.x(), xy_offset.y());
 }
 
 Vec3d GCodeCoordinateTransform::oriented(const Vec3d& position) const
 {
-    return to_oriented_coordinates(position, xy_offset.x(), xy_offset.y(), belt);
+    return to_oriented_coordinates(position, xy_offset.x(), xy_offset.y());
 }
 
 Vec3d GCodeCoordinateTransform::quantized(const Vec3d& position,size_t digits) const
@@ -75,7 +73,7 @@ Vec3d GCodeCoordinateTransform::quantized(const Vec3d& position,size_t digits) c
 
 Vec3d GCodeWriter::machine_position(const Vec3d& position) const
 {
-    return to_machine_coordinates(position, m_x_offset, m_y_offset, m_belt_coordinates);
+    return to_machine_coordinates(position, m_x_offset, m_y_offset);
 }
 
 GCodeWriter::ScopedXYZPrecision::ScopedXYZPrecision(GCodeWriter& writer, size_t digits)
@@ -104,7 +102,7 @@ Vec3d GCodeWriter::quantized_machine_position(const Vec3d& oriented) const
 
 Vec3d GCodeWriter::oriented_position(const Vec3d& machine) const
 {
-    return to_oriented_coordinates(machine, m_x_offset, m_y_offset, m_belt_coordinates);
+    return to_oriented_coordinates(machine, m_x_offset, m_y_offset);
 }
 
 Vec3d GCodeWriter::get_emitted_position() const
@@ -878,8 +876,6 @@ bool GCodeWriter::toolchange_requires_z_lift(unsigned int filament_id) const
 
 std::string GCodeWriter::travel_to_z_for_toolchange(double target_z, double maximum_z)
 {
-    if (m_belt_coordinates)
-        throw std::invalid_argument("Tool change clearance lift does not support belt coordinates");
     if (!std::isfinite(target_z) || !std::isfinite(maximum_z) || maximum_z <= 0 ||
         target_z < 0 || target_z > maximum_z)
         throw std::runtime_error("Tool change clearance exceeds the printable height or has an invalid Z position");
@@ -910,25 +906,6 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
             (machine_position(point).head<2>()-machine_position(m_pos).head<2>()).squaredNorm()>0);
     travel_speed = limited_travel_speed(travel_speed, speed_limit_mm_s, has_xy_motion);
 
-    // Belt profiles disable Z hop. In belt mode the internal position remains in
-    // the oriented slicing frame; only the coordinates emitted to G-code are
-    // converted to coupled machine Y/Z motion.
-    if (m_belt_coordinates) {
-        const Vec3d machine = machine_position(dest_point);
-        GCodeG1Formatter w(m_xyz_export_digits);
-        double checked_speed = travel_speed;
-        if (m_fiber_motion_check)
-            checked_speed = check_fiber_emitted_motion(machine, 7u, 0, travel_speed);
-        w.emit_xyz(machine);
-        m_position_export_digits.fill(m_xyz_export_digits);
-        w.emit_f(checked_speed * 60.0);
-        w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-        m_pos = dest_point;
-        m_lifted = 0.0;
-        m_to_lift = 0.0;
-        this->set_current_position_clear(true);
-        return w.string();
-    }
     //BBS: a z_hop need to be handle when travel
     if (std::abs(m_to_lift) > EPSILON) {
         assert(std::abs(m_lifted) < EPSILON);
@@ -1088,18 +1065,9 @@ std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
     }
 
     GCodeG1Formatter w(m_xyz_export_digits);
-    if (m_belt_coordinates) {
-        const Vec3d machine = machine_position(m_pos);
-        w.emit_y(machine.y());
-        if (m_fiber_motion_check)
-            speed = check_fiber_emitted_motion(machine, 6u, 0, speed);
-        w.emit_z(machine.z());
-        m_position_export_digits[1] = m_xyz_export_digits;
-    } else {
-        if (m_fiber_motion_check)
-            speed = check_fiber_emitted_motion(Vec3d(0, 0, z), 4u, 0, speed);
-        w.emit_z(z);
-    }
+    if (m_fiber_motion_check)
+        speed = check_fiber_emitted_motion(Vec3d(0, 0, z), 4u, 0, speed);
+    w.emit_z(z);
     m_position_export_digits[2] = m_xyz_export_digits;
     w.emit_f(speed * 60.0);
     //BBS
@@ -1313,7 +1281,7 @@ std::string GCodeWriter::extrude_to_xyz(const Vec3d &point, double dE, const std
     const Vec3d machine = machine_position(point);
 
     GCodeG1Formatter w(m_xyz_export_digits);
-    if (z_changed || m_belt_coordinates) {
+    if (z_changed) {
         if (m_fiber_motion_check) {
             const double checked_speed = check_fiber_emitted_motion(machine, 7u,
                 force_no_extrusion ? 0 : dE, m_current_speed / 60.0);

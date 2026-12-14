@@ -1429,70 +1429,6 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons* 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
-    if (this->is_belt_printer()) {
-        const auto belt_error = [](const char* message, const char* option) {
-            StringObjectException error{L(message)};
-            error.opt_key = option;
-            return error;
-        };
-        if (this->belt_coordinate_system() == nullptr)
-            return belt_error("Belt slicing requires a valid shared coordinate system.",
-                              "belt_gantry_angle");
-        if (extruders.size() != 1)
-            return belt_error("Belt slicing currently supports exactly one filament.",
-                              "filament_map");
-        if (m_config.print_sequence != PrintSequence::ByLayer)
-            return belt_error("Belt slicing does not support printing by object.",
-                              "print_sequence");
-        if (m_config.spiral_mode)
-            return belt_error("Belt slicing does not support spiral vase mode.",
-                              "spiral_mode");
-        if (m_config.enable_prime_tower)
-            return belt_error("Belt slicing does not support a prime tower.",
-                              "enable_prime_tower");
-        if (std::any_of(m_config.z_hop.values.begin(), m_config.z_hop.values.end(),
-                        [](double value) { return std::abs(value) > EPSILON; }))
-            return belt_error("Belt slicing does not support Z hop.", "z_hop");
-        if (this->has_skirt())
-            return belt_error("Belt slicing does not support a skirt.", "skirt_loops");
-        size_t belt_support_object_count = 0;
-        for (const PrintObject* object : m_objects) {
-            if (object->config().enable_support) {
-                ++belt_support_object_count;
-                if (object->instances().size() != 1)
-                    return belt_error("Belt support V1 requires exactly one instance of the supported object.",
-                                      "enable_support");
-                if (!is_tree(object->config().support_type.value))
-                    return belt_error("Belt slicing currently supports only tree support.",
-                                      "support_type");
-                if (object->config().support_style.value != smsDefault &&
-                    object->config().support_style.value != smsTreeOrganic)
-                    return belt_error("Belt slicing currently supports only Organic tree support style.",
-                                      "support_style");
-                if (!object->config().support_on_build_plate_only.value)
-                    return belt_error("Belt support must rest on the build plate only.",
-                                      "support_on_build_plate_only");
-                if (object->model_object()->has_custom_layering())
-                    return belt_error("Belt support does not support variable layer height.",
-                                      "layer_height");
-                if (std::any_of(object->model_object()->volumes.begin(),
-                                object->model_object()->volumes.end(),
-                                [](const ModelVolume* volume) {
-                                    return volume != nullptr && volume->is_support_modifier();
-                                }))
-                    return belt_error("Belt support does not support support enforcer or blocker volumes.",
-                                      "enable_support");
-            }
-            if (object->config().raft_layers.value > 0)
-                return belt_error("Belt slicing does not support a raft.", "raft_layers");
-            if (object->config().brim_type != btNoBrim)
-                return belt_error("Belt slicing does not support a brim.", "brim_type");
-        }
-        if (belt_support_object_count > 1)
-            return belt_error("Belt support V1 supports exactly one support-enabled object.",
-                              "enable_support");
-    }
-
     if (nozzles < 2 && extruders.size() > 1) {
         auto ret = check_multi_filament_valid(*this);
         if (!ret.string.empty())
@@ -2403,48 +2339,6 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
     return objectExtruderMap;
 }
 
-void Print::normalize_belt_print_origin()
-{
-    if (!is_belt_printer() || !m_belt_coordinate_system ||
-        m_belt_coordinate_system->print_origin_s() > EPSILON)
-        return;
-
-    double first_print_s = std::numeric_limits<double>::max();
-    for (const PrintObject* object : m_objects) {
-        for (const Layer* layer : object->layers()) {
-            if (layer->has_extrusions())
-                first_print_s = std::min(first_print_s, layer->print_z);
-        }
-        for (const SupportLayer* layer : object->support_layers()) {
-            if (layer->has_extrusions())
-                first_print_s = std::min(first_print_s, layer->print_z);
-        }
-    }
-    if (!std::isfinite(first_print_s))
-        throw SlicingError("Belt print contains no extrusion path to establish its task origin.");
-
-    const double first_layer_height = m_config.initial_layer_print_height.value;
-    const double print_origin_s = std::max(0.0, first_print_s - first_layer_height);
-    if (print_origin_s <= EPSILON)
-        return;
-
-    const bool protect_fiber_geometry=fiber_printing_enabled();
-    std::set<Layer*> normalized_layers;
-    for (PrintObject* object : m_objects) {
-        for (Layer* layer : object->layers()) {
-            if(protect_fiber_geometry && !normalized_layers.insert(layer).second)continue;
-            layer->slice_z -= print_origin_s;
-            layer->print_z -= print_origin_s;
-        }
-        for (SupportLayer* layer : object->support_layers()) {
-            if(protect_fiber_geometry && !normalized_layers.insert(layer).second)continue;
-            layer->slice_z -= print_origin_s;
-            layer->print_z -= print_origin_s;
-        }
-    }
-    m_belt_coordinate_system->set_print_origin_s(print_origin_s);
-}
-
 // Slicing process, running at a background thread.
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
@@ -2710,7 +2604,6 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     }
 
     if (m_fiber_calibration) append_fiber_calibration_layer();
-    normalize_belt_print_origin();
 
 
 
@@ -3607,18 +3500,6 @@ bool Print::fiber_execution_required() const
     return false;
 }
 
-void Print::set_belt_coordinate_system(BeltCoordinateSystem coordinates)
-{
-    if(!fiber_execution_required()) {
-        m_belt_coordinate_system=std::move(coordinates);
-        return;
-    }
-    std::lock_guard<std::mutex> lock(state_mutex());
-    invalidate_fiber_execution_plans(false);
-    invalidate_step(psWipeTower);
-    m_belt_coordinate_system=std::move(coordinates);
-}
-
 bool Print::invalidate_all_steps()
 {
     invalidate_fiber_execution_plans(true);
@@ -3831,7 +3712,6 @@ void Print::prepare_fiber_early_batches(FiberRunToken& token)
             throw_if_canceled();
             if(token.geometry!=m_fiber_geometry_generation || token.execution!=m_fiber_execution_generation)
                 return;
-            if(is_belt_printer() || belt_coordinate_system())return;
             transform.xy_offset=m_origin.head<2>();
             for(const auto* object:m_objects) {
                 const auto* canonical=object->get_shared_object()?object->get_shared_object():object;
@@ -3971,11 +3851,10 @@ void Print::prepare_fiber_tool_candidates(FiberRunToken& token)
             validate_fiber_cut_event(resolved.config.fiber_cut_gcode.value,fiber_machine_protocol(resolved.config));
             auto table=std::make_shared<FiberExecutionPlanTable>();table->filament_map=trial_mapping;
             GCodeCoordinateTransform transform;transform.xy_offset=m_origin.head<2>();
-            if(belt_coordinate_system())transform.belt=*belt_coordinate_system();
             // One complete comparison for the batch, never config.diff per path.
             // A hit uses the same immutable factory-built limits and check mode.
             const auto& early=token.early_context;
-            const bool reuse_context=early && early->check_machine && !early->transform.belt && !transform.belt &&
+            const bool reuse_context=early && early->check_machine &&
                 early->transform.xy_offset==transform.xy_offset && early->config.diff(resolved.config).empty() &&
                 early->export_arcs==(resolved.config.enable_arc_fitting && !resolved.config.spiral_mode);
             const auto context=reuse_context?early:make_fiber_execution_context(resolved.config,transform);
@@ -4119,13 +3998,8 @@ void Print::finalize_fiber_executions(const FiberRunToken& token)
                 if(item==m_fiber_selected_plans->paths.end() || item->second.geometry!=geometry)
                     throw FiberExecutionError("Fiber geometry changed before publication",FiberExecutionFailure::Context);
                 found.insert(geometry->id);const auto& context=*item->second.context;
-                if(!context.config.diff(m_config).empty() || context.transform.xy_offset!=m_origin.head<2>() ||
-                    bool(context.transform.belt)!=bool(m_belt_coordinate_system))
+                if(!context.config.diff(m_config).empty() || context.transform.xy_offset!=m_origin.head<2>())
                     throw FiberExecutionError("Fiber effective configuration/frame changed before publication",FiberExecutionFailure::Context);
-                if(context.transform.belt && (context.transform.belt->angle_degrees()!=m_belt_coordinate_system->angle_degrees() ||
-                    context.transform.belt->plate_max_world_y()!=m_belt_coordinate_system->plate_max_world_y() ||
-                    context.transform.belt->print_origin_s()!=m_belt_coordinate_system->print_origin_s()))
-                    throw FiberExecutionError("Fiber belt frame changed before publication",FiberExecutionFailure::Context);
                 for(const auto& instance:object->instances()) {
                     const auto& execution=item->second.execution(instance.model_instance->id().id);
                     if(execution.placement.origin!=instance.shift.cast<double>()*SCALING_FACTOR ||

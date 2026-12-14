@@ -46,7 +46,6 @@
     "bed_mesh_probe_distance": "67,57",
     "bed_temperature_formula": "by_highest_temp",
     "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\\n;[layer_z]\\nG92 E0\\n",
-    "belt_gantry_angle": "45",
     "best_object_pos": "0.5,0.5",
     "bottom_shell_layers": "3",
     "bottom_shell_thickness": "0",

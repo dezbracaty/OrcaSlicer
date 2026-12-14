@@ -1883,8 +1883,6 @@ int snapshot_benchmark(const fixture_fs::path& model,const fixture_fs::path& sna
         Slic3r::DynamicPrintConfig config;config.apply(Slic3r::FullPrintConfig::defaults());
         for(const auto& [key,value]:request.config.values())
             if(Slic3r::print_config_def.get(key))config.set_deserialize_strict(key,value);
-        require(config.opt_enum<Slic3r::PrinterStructure>("printer_structure")!=Slic3r::PrinterStructure::psBelt,
-            "Native statistics probe currently supports Cartesian fixtures");
         const auto& input=request.objects.front();Slic3r::Model plate;auto* object=plate.add_object();object->name=input.name;
         for(const auto& volume:input.volumes) {
             std::vector<Slic3r::Vec3f> vertices;std::vector<Slic3r::Vec3i32> faces;

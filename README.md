@@ -3,7 +3,7 @@
 `libslicer` embeds OrcaSlicer's slicing engine in C++ applications without the
 wxWidgets application, GUI, or installer targets. This branch includes preset
 management, mesh and 3MF input, G-code export and preview, continuous-fiber
-slicing, and belt-printer support.
+slicing. The custom belt-printer implementation is removed in this experimental branch.
 
 Applications use the public C++17 API in [`include/libslicer`](include/libslicer).
 The implementation keeps OrcaSlicer and its third-party types behind that API.

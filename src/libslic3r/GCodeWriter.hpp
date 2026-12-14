@@ -9,7 +9,6 @@
 #include "Point.hpp"
 #include "PrintConfig.hpp"
 #include "GCode/CoolingBuffer.hpp"
-#include "Belt/BeltCoordinateSystem.hpp"
 #include <functional>
 
 #include <optional>
@@ -18,7 +17,6 @@ namespace Slic3r {
 
 struct GCodeCoordinateTransform {
     Vec2d xy_offset {Vec2d::Zero()};
-    std::optional<BeltCoordinateSystem> belt;
     Vec3d machine(const Vec3d& oriented) const;
     Vec3d oriented(const Vec3d& machine) const;
     Vec3d quantized(const Vec3d& oriented, size_t digits) const;
@@ -47,11 +45,6 @@ public:
     const Extruder* filament() const { if(m_curr_extruder_id==-1) return nullptr; return m_curr_filament_extruder[m_curr_extruder_id]; }
 
     void                 apply_print_config(const PrintConfig &print_config);
-    void                 set_belt_coordinate_system(const BeltCoordinateSystem *coordinates)
-    {
-        m_belt_coordinates = coordinates == nullptr ? std::nullopt
-                                                    : std::optional<BeltCoordinateSystem>(*coordinates);
-    }
     // Extruders are expected to be sorted in an increasing order.
     void                 set_extruders(std::vector<unsigned int> extruder_ids);
     const std::vector<Extruder>& extruders() const { return m_filament_extruders; }
@@ -148,7 +141,7 @@ public:
     Vec3d       get_emitted_position() const;
     Vec3d       quantized_machine_position(const Vec3d& oriented) const;
     Vec3d       oriented_position(const Vec3d& machine) const;
-    GCodeCoordinateTransform coordinate_transform() const { return {{m_x_offset,m_y_offset},m_belt_coordinates}; }
+    GCodeCoordinateTransform coordinate_transform() const { return {{m_x_offset,m_y_offset}}; }
     std::string travel_to_bound_xyz(const Vec3d& oriented, const Vec3d& machine);
     double      get_zhop() const { return m_lifted; }
 
@@ -231,7 +224,6 @@ public:
     //BBS: x, y offset for gcode generated
     double          m_x_offset{ 0 };
     double          m_y_offset{ 0 };
-    std::optional<BeltCoordinateSystem> m_belt_coordinates;
 
     // Orca: slicing resolution in mm
     double          m_resolution = 0.01;

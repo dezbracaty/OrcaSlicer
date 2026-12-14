@@ -1177,10 +1177,8 @@ std::vector<SweepPrimitive> execution_primitives(const FrozenFiberExecution& exe
         p.calculation_scale=std::max({1.,a.cwiseAbs().maxCoeff(),b.cwiseAbs().maxCoeff(),
             execution.nozzle_offset.cwiseAbs().maxCoeff(),execution.placement.origin.cwiseAbs().maxCoeff(),
             context.transform.xy_offset.cwiseAbs().maxCoeff()});
-        if(context.transform.belt)p.calculation_scale=std::max(p.calculation_scale,
-            std::abs(context.transform.belt->print_origin_s()*context.transform.belt->cot_angle()));
         p.grid_a=rounded_machine_grid(a.head<2>());p.grid_b=rounded_machine_grid(b.head<2>());
-        p.grid_known=!context.transform.belt || a.z()==b.z();p.grid_z=context.transform.belt?a.z():0;
+        p.grid_known=true;p.grid_z=0;
         if(arc) {
             p.arc=true;p.center=local(Vec3d(a.x()+arc->ij.x(),a.y()+arc->ij.y(),a.z()));
             const Vec2d u=p.a-p.center,v=p.b-p.center;
@@ -1338,13 +1336,13 @@ bool certify_fiber_coverage(const PreparedFiberPath& path,const FrozenFiberExecu
         // check the frozen butt/round-join stroke using the same physical
         // coverage representation as Finalizer. The independent P/G proof
         // below still rejects a changed stroke or rotated short butt cap.
-        if(context.transform.belt || !execution.arcs().empty())return false;
+        if(!execution.arcs().empty())return false;
         return inside_material_domain(path,fiber_contour_coverage(
             frozen_fiber_deposition(execution,context),0.5*path.width_mm));
     };
     // Fixed machine-grid differences prove one translation of the entire G1
     // route. This does not infer a normal/cap bound from endpoint proximity.
-    bool translated=!context.transform.belt && actual.size()==reference.size();
+    bool translated=actual.size()==reference.size();
     std::optional<Point> grid_delta;
     const auto check=[&](const Point& machine,const Point& source) {
         const Point delta=machine-source;if(!grid_delta)grid_delta=delta;return delta==*grid_delta;

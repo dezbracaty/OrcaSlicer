@@ -504,8 +504,7 @@ static t_config_enum_values s_keys_map_PrinterStructure {
     {"corexy",          int(PrinterStructure::psCoreXY)},
     {"i3",              int(PrinterStructure::psI3)},
     {"hbot",            int(PrinterStructure::psHbot)},
-    {"delta",           int(PrinterStructure::psDelta)},
-    {"belt",            int(PrinterStructure::psBelt)}
+    {"delta",           int(PrinterStructure::psDelta)}
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrinterStructure)
 
@@ -4334,24 +4333,13 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("i3");
     def->enum_values.push_back("hbot");
     def->enum_values.push_back("delta");
-    def->enum_values.push_back("belt");
     def->enum_labels.push_back(L("Undefine"));
     def->enum_labels.push_back(L("CoreXY"));
     def->enum_labels.push_back(L("I3"));
     def->enum_labels.push_back(L("Hbot"));
     def->enum_labels.push_back(L("Delta"));
-    def->enum_labels.push_back(L("Belt"));
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionEnum<PrinterStructure>(psUndefine));
-
-    def = this->add("belt_gantry_angle", coFloat);
-    def->label = L("Belt gantry angle");
-    def->tooltip = L("Angle between the belt plane and the print gantry.");
-    def->sidetext = L("deg");
-    def->min = 0.001;
-    def->max = 89.999;
-    def->mode = comDevelop;
-    def->set_default_value(new ConfigOptionFloat(45.0));
 
     def = this->add("best_object_pos", coPoint);
     def->label = L("Best object position");
@@ -4398,7 +4386,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("toolchange_z_lift", coFloat);
     def->label = L("Tool change clearance lift");
     def->tooltip = L("Additional Z clearance during a physical tool change. Zero preserves existing behavior. "
-                     "Not supported with belt printers, manual tool changes or custom filament-change scripts.");
+                     "Not supported with manual tool changes or custom filament-change scripts.");
     def->category = L("Machine G-code");
     def->sidetext = L("mm");
     def->min = 0;
@@ -10945,8 +10933,8 @@ std::map<std::string, std::string> validate_machine_gcode_config(const PrintConf
     if (!std::isfinite(lift) || lift < 0)
         errors.emplace("toolchange_z_lift", "Tool change clearance lift must be finite and non-negative.");
     else if (lift > 0) {
-        if (cfg.printer_structure == psBelt || cfg.manual_filament_change)
-            errors.emplace("toolchange_z_lift", "Tool change clearance lift does not support belt printers or manual tool changes.");
+        if (cfg.manual_filament_change)
+            errors.emplace("toolchange_z_lift", "Tool change clearance lift does not support manual tool changes.");
         const auto has_commands = [](const std::string &script) {
             std::istringstream stream(script);
             for (std::string line; std::getline(stream, line);) {

@@ -1527,9 +1527,9 @@ TEST_CASE("CFSYS toolchange clearance preserves existing and pending travel lift
     CHECK(writer.get_position().z() == 500);
 }
 
-TEST_CASE("per-call travel limits cover XY XYZ lifts and belt motion", "[ContinuousFiber][fiber-approach][writer]")
+TEST_CASE("per-call travel limits cover XY XYZ lifts", "[ContinuousFiber][fiber-approach][writer]")
 {
-    const int branch = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8);
+    const int branch = GENERATE(0, 1, 2, 3, 4, 5, 6, 7);
     const auto move = [&](std::optional<double> cap, double baseline = 350.0) {
         PrintConfig config;
         config.travel_speed.value = baseline;
@@ -1548,11 +1548,6 @@ TEST_CASE("per-call travel limits cover XY XYZ lifts and belt motion", "[Continu
         if (branch == 1) return writer.travel_to_xyz(Vec3d(110, 100, 5), "approach", false, cap);
         if (branch == 2 || branch == 3)
             return writer.travel_to_xyz(Vec3d(110, 100, 6), "approach", true, cap);
-        if (branch == 8) {
-            const auto belt = BeltCoordinateSystem::create(45, 250);
-            writer.set_belt_coordinate_system(&belt);
-            return writer.travel_to_xyz(Vec3d(110, 105, 6), "approach", true, cap);
-        }
         writer.lazy_lift(branch == 4 ? LiftType::NormalLift : branch == 5 ?
             LiftType::SlopeLift : LiftType::SpiralLift);
         return writer.travel_to_xyz(Vec3d(140, 100, 5), "approach", false, cap);
@@ -1581,7 +1576,7 @@ TEST_CASE("per-call travel limits cover XY XYZ lifts and belt motion", "[Continu
         }
     }
     CHECK(capped_moves > 0);
-    if (branch <= 2 || branch == 8) {
+    if (branch <= 2) {
         const auto slower = move(60.0, 40.0);
         CHECK(slower.find("F2400") != std::string::npos);
         CHECK(slower.find("F3600") == std::string::npos);
@@ -1788,9 +1783,6 @@ TEST_CASE("machine output configuration rejects unsupported combinations", "[mac
         config.enable_prime_tower.value = true;
         CHECK(validate_machine_gcode_config(config).empty());
         config.enable_prime_tower.value = false;
-        config.printer_structure.value = psBelt;
-        CHECK_FALSE(validate_machine_gcode_config(config).empty());
-        config.printer_structure.value = psCoreXY;
         config.manual_filament_change.value = true;
         CHECK_FALSE(validate_machine_gcode_config(config).empty());
     }
@@ -6249,7 +6241,7 @@ TEST_CASE("legacy landing rejects cut overlap but cuts at an existing vertex", "
 }
 
 
-TEST_CASE("fiber landing binds after plate and belt transforms exactly once", "[ContinuousFiber][LegacyLanding]")
+TEST_CASE("fiber landing binds after plate transforms exactly once", "[ContinuousFiber][LegacyLanding]")
 {
     ContinuousFiberConfig config;config.z_hop_height_mm=2;config.cut_to_contact_length_mm=23;
     auto candidate=path_from_points({{10,10},{10.00051,10},{60,10}});
@@ -6257,8 +6249,6 @@ TEST_CASE("fiber landing binds after plate and belt transforms exactly once", "[
     REQUIRE(result.prepared);
     PrintConfig machine;GCodeWriter writer;writer.apply_print_config(machine);writer.set_extruders({0});writer.toolchange(0);
     writer.set_xy_offset(.00049,0);
-    const bool belted=GENERATE(false,true);
-    if(belted){const auto belt=BeltCoordinateSystem::create(45,250);writer.set_belt_coordinate_system(&belt);}
     const auto bound=compile_fixture(result.prepared,result.prepared->logical_filament_id,0,0,1,"S0",&writer,{},.54);
     CHECK(bound.entry_targets.back().x()==Catch::Approx(11.99951).margin(1e-12)); // The route follows the configured 2mm, not the tiny first edge.
     writer.set_position(Vec3d(10,10,2.54));
@@ -7088,7 +7078,6 @@ TEST_CASE("resin-only cached processing keeps the ordinary stage lifecycle", "[C
     }
     SECTION("ordinary coordinate setters retain their original assignment behavior") {
         print.set_plate_origin(Vec3d(1,2,0));
-        print.set_belt_coordinate_system(BeltCoordinateSystem::create(45,250));
         REQUIRE(print.is_step_done(psWipeTower));
         CHECK(print.step_state_with_timestamp(psWipeTower).timestamp==wipe);
         print.process(nullptr,true);
@@ -7453,7 +7442,7 @@ TEST_CASE("a revoked process run cannot recapture a newer execution generation",
     print.set_status_silent();print.process(nullptr,true);
     REQUIRE(print.fiber_execution_plans());CHECK_FALSE(print.fiber_execution_plans()->paths.empty());
     const auto published=print.fiber_execution_plans();
-    print.set_belt_coordinate_system(BeltCoordinateSystem::create(45,250));
+    print.set_plate_origin(Vec3d(1,2,0));
     CHECK_FALSE(print.fiber_execution_plans_current(published));
 }
 
@@ -7562,68 +7551,6 @@ TEST_CASE("arc normal bands retain negative signed radii", "[ContinuousFiber][R4
     CHECK(std::any_of(bounds.first.begin(),bounds.first.end(),[&](const ExPolygon& p){return p.contains(negative);}));
     CHECK(std::any_of(bounds.second.begin(),bounds.second.end(),[&](const ExPolygon& p){return p.contains(negative);}));
     CHECK(diff_ex(bounds.first,bounds.second).empty());
-}
-
-TEST_CASE("fiber belt normalization protects shared layers without changing ordinary normalization", "[ContinuousFiber][R4][belt][OrcaIsolation][FiberEarlyExecution]")
-{
-    const bool reinforced=GENERATE(false,true);
-    auto config=reinforced?masked_print_config():DynamicPrintConfig::full_print_config();
-    if(reinforced) {
-        config.set_deserialize_strict("fiber_contour_layer_interval", "1");
-        config.set_deserialize_strict("fiber_infill_layer_interval", "1");
-        config.set_deserialize_strict("top_shell_thickness","0");config.set_deserialize_strict("bottom_shell_thickness","0");
-    }
-    config.set_key_value("printer_structure",new ConfigOptionEnum<PrinterStructure>(PrinterStructure::psBelt));
-    config.set_deserialize_strict("enable_support","0");config.set_deserialize_strict("enable_prime_tower","0");
-    config.set_deserialize_strict("brim_type","no_brim");
-    // A thin tilted box can have no internal fiber region after skin removal.
-    // Give the reinforced branch a genuine internal band; require real plans.
-    Model model;auto* first=model.add_object();first->add_volume(make_cube(12,12,reinforced?10.:.4));
-    first->add_instance()->set_offset(Vec3d(60,60,0));
-    first->config.set_key_value("extruder",new ConfigOptionInt(1));
-    auto* alias=model.add_object(*first);auto mesh=first->volumes.front()->mesh_ptr();alias->volumes.front()->set_mesh(mesh);
-    alias->instances.front()->set_offset(Vec3d(60,60,0));
-    Print print;print.set_belt_coordinate_system(BeltCoordinateSystem::create(45,250));print.apply(model,config);
-    bool raised=false;
-    print.set_status_callback([&](const PrintBase::SlicingStatus& status) {
-        if(status.percent==71 && !raised) {
-            raised=true;
-            for(auto* layer:print.get_object(0)->layers()){layer->slice_z+=5;layer->print_z+=5;}
-        }
-    });
-    print.process();REQUIRE(raised);REQUIRE(print.objects().size()==2);
-    REQUIRE(print.objects()[1]->get_shared_object()==print.objects()[0]);
-    REQUIRE(print.objects()[0]->layers().front()==print.objects()[1]->layers().front());
-    CHECK(print.belt_coordinate_system()->print_origin_s()>4.9);
-    const auto& layers=print.objects()[0]->layers();
-    const auto first_printed=std::find_if(layers.begin(),layers.end(),[](const Layer* layer){return layer->has_extrusions();});
-    REQUIRE(first_printed!=layers.end());const auto* printed=*first_printed;
-    const double z=printed->print_z;
-    const double expected_z=config.opt_float("initial_layer_print_height")-
-        (reinforced?0.:print.belt_coordinate_system()->print_origin_s());
-    CHECK(z==Catch::Approx(expected_z).margin(1e-6));
-    const auto table=print.fiber_execution_plans();
-    const auto reuse=print.fiber_execution_reuse_statistics();
-    CHECK(reuse.early_compile_calls==0);CHECK(reuse.reused_variants==0);
-    if(reinforced)CHECK(reuse.late_compile_calls>0);
-    if(reinforced) {
-        REQUIRE(table);
-        std::ostringstream diagnostics;
-        for(const auto* layer:print.objects()[0]->layers())for(const auto& d:layer->fiber_fill_diagnostics)
-            if(!d.reason.empty())diagnostics<<layer->id()<<":"<<d.reason<<"; ";
-        INFO(diagnostics.str());
-        REQUIRE_FALSE(table->paths.empty());CHECK(table->statistics.swept_coverage>0);
-        for(const auto& item:table->paths) {
-            CHECK(item.second.variants.size()==2);
-            REQUIRE(item.second.context->transform.belt);
-            CHECK(item.second.context->transform.belt->print_origin_s()==print.belt_coordinate_system()->print_origin_s());
-        }
-    } else CHECK_FALSE(table);
-    print.set_status_silent();print.process(nullptr,true);
-    CHECK(printed->print_z==z);
-    CHECK_FALSE(print.fiber_execution_plans_current(table));
-    if(reinforced)CHECK(print.fiber_execution_plans()->paths.begin()->second.geometry==table->paths.begin()->second.geometry);
-    else CHECK_FALSE(print.fiber_execution_plans());
 }
 
 TEST_CASE("native circular fiber retains exact targets IJ and quantized feed", "[ContinuousFiber][R4][NativeArc]")

@@ -1072,25 +1072,13 @@ SdkMaskLayerContext sdk_mask_layer_context(const Layer& layer)
     return result;
 }
 
-// Inverse of the actual belt command map, applied to a rounding displacement.
+// Bound the Cartesian command rounding displacement.
 // Translation, plate origin and nozzle offsets cancel in this displacement;
 // the emitter still verifies their actual phases before writing each path.
-double policy_rounding_margin(const Layer& layer)
+double policy_rounding_margin()
 {
     const double half_cell = 0.5 * std::pow(10.0, -GCodeFormatter::XYZF_EXPORT_DIGITS);
     double rounding = std::sqrt(2.0) * half_cell;
-    if (const auto* belt = layer.object()->print()->belt_coordinate_system()) {
-        const auto inverse = [&](const Vec3d& p) {
-            return belt->world_to_oriented(belt->machine_to_world(p));
-        };
-        const Vec3d origin = inverse(Vec3d::Zero());
-        for (int corner = 0; corner != 8; ++corner) {
-            const Vec3d delta((corner & 1) ? half_cell : -half_cell,
-                              (corner & 2) ? half_cell : -half_cell,
-                              (corner & 4) ? half_cell : -half_cell);
-            rounding = std::max(rounding, (inverse(delta) - origin).head<2>().norm());
-        }
-    }
     const ContourRoundingOptions geometry;
     // Geometry/arc approximations plus four safety offsets and eight grid
     // roundings. This is a length bound; it is not the old leakage-area limit.
@@ -2164,7 +2152,7 @@ std::vector<FiberIslandDomainPlan> build_fiber_island_domains(
             }
 
     const bool has_changes = !mask_context.changed_core.empty();
-    const double margin = has_changes ? policy_rounding_margin(layer) : 0.0;
+    const double margin = has_changes ? policy_rounding_margin() : 0.0;
     std::vector<FiberIslandDomainPlan> result;
     size_t policy_group_id = 0;
     for (const auto& [policy, contributors] : policy_groups) {

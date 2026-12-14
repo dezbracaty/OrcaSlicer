@@ -205,10 +205,6 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
         throw std::invalid_argument("Select a thermoplastic base material and a continuous fiber material");
     if (config.opt_bool("enable_prime_tower"))
         throw std::invalid_argument("Fiber calibration requires a profile that can switch to fiber without a prime tower");
-    if (const auto* structure = config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure");
-        structure && structure->value == PrinterStructure::psBelt)
-        throw std::invalid_argument("Fiber calibration requires a flat build plate");
-
     PrintConfig print;
     print.apply(config, true);
     validate_material_tool_bindings(print);
