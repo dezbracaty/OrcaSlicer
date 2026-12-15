@@ -9,6 +9,7 @@
 
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Fill/SurfaceFillContributorAudit.hpp"
 #include "libslic3r/SVG.hpp"
 
 using namespace Slic3r;
@@ -467,5 +468,52 @@ TEST_CASE("Traversing Clipper PolyTree", "[ClipperUtils]") {
         ExPolygons output;
         REQUIRE(area_sum == Catch::Approx(polytree_area<e_ordering::ON>(tree.GetFirst(), &output)));
         REQUIRE(count_polys(output) == reference.size());
+    }
+}
+
+TEST_CASE("Surface fill audit measures contributor overlap without widening shared edges",
+          "[ContinuousFiber][SurfaceFillContributorAudit]")
+{
+    const auto rectangle = [](double left, double right, double height) {
+        return ExPolygons {ExPolygon(Points {
+            Point::new_scale(left, 0.), Point::new_scale(right, 0.),
+            Point::new_scale(right, height), Point::new_scale(left, height)
+        })};
+    };
+    const auto check_partition = [&](const ExPolygons& expected, const ExPolygons& first,
+                                     const ExPolygons& second) {
+        SurfaceFillContributorAudit audit;
+        audit.add(first);
+        audit.add(second);
+        audit.check(expected);
+    };
+
+    SECTION("A long shared edge has no overlap") {
+        const double height = 2000.;
+        CHECK_NOTHROW(check_partition(rectangle(0., 2., height),
+            rectangle(0., 1., height), rectangle(1., 2., height)));
+    }
+
+    SECTION("A subthreshold true overlap is accepted") {
+        CHECK_NOTHROW(check_partition(rectangle(0., 2., 1.),
+            rectangle(0., 1., 1.), rectangle(0.995, 2., 1.)));
+    }
+
+    SECTION("A true overlap above the tolerance is rejected") {
+        CHECK_THROWS_WITH(check_partition(rectangle(0., 2., 1.),
+            rectangle(0., 1., 1.), rectangle(0.98, 2., 1.)),
+            "SurfaceFill contributor partition audit failed");
+    }
+
+    SECTION("A gap is rejected") {
+        CHECK_THROWS_WITH(check_partition(rectangle(0., 2., 1.),
+            rectangle(0., 0.9, 1.), rectangle(1.1, 2., 1.)),
+            "SurfaceFill contributor partition audit failed");
+    }
+
+    SECTION("Excess is rejected") {
+        CHECK_THROWS_WITH(check_partition(rectangle(0., 2., 1.),
+            rectangle(0., 1., 1.), rectangle(1., 2.2, 1.)),
+            "SurfaceFill contributor partition audit failed");
     }
 }

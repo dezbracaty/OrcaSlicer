@@ -19,6 +19,7 @@
 #include "AABBTreeLines.hpp"
 #include "ExtrusionEntity.hpp"
 #include "FillBase.hpp"
+#include "SurfaceFillContributorAudit.hpp"
 #include "FillRectilinear.hpp"
 #include "FillLightning.hpp"
 #include "FillConcentricInternal.hpp"
@@ -395,32 +396,31 @@ double fill_area_mm2(const ExPolygons& polygons)
     return unscaled<double>(unscaled<double>(std::abs(area(polygons))));
 }
 
-void audit_surface_fill_contributors(const SurfaceFill& fill)
+void SurfaceFillContributorAudit::add(const ExPolygons& domain)
 {
-    Polygons contributor_polygons;
-    ExPolygons accumulated;
-    double overlap_area_mm2 = 0.0;
-    for (const FillDomainContributor& contributor : fill.contributors) {
-        overlap_area_mm2 += fill_area_mm2(intersection_ex(
-            accumulated, contributor.effective_domain, ApplySafetyOffset::Yes));
-        append(accumulated, contributor.effective_domain);
-        accumulated = union_ex(accumulated);
-        append(contributor_polygons, to_polygons(contributor.effective_domain));
-    }
+    // The partition must be checked against its original, unexpanded boundaries.
+    m_overlap_area_mm2 += fill_area_mm2(intersection_ex(
+        m_accumulated, domain, ApplySafetyOffset::No));
+    append(m_accumulated, domain);
+    m_accumulated = union_ex(m_accumulated);
+    append(m_contributor_polygons, to_polygons(domain));
+}
 
-    const ExPolygons contributor_union = union_ex(contributor_polygons);
+void SurfaceFillContributorAudit::check(const ExPolygons& expected) const
+{
+    const ExPolygons contributor_union = union_ex(m_contributor_polygons);
     const double gap_area_mm2 = fill_area_mm2(diff_ex(
-        fill.expolygons, contributor_union, ApplySafetyOffset::Yes));
+        expected, contributor_union, ApplySafetyOffset::Yes));
     const double excess_area_mm2 = fill_area_mm2(diff_ex(
-        contributor_union, fill.expolygons, ApplySafetyOffset::Yes));
+        contributor_union, expected, ApplySafetyOffset::Yes));
     constexpr double area_tolerance_mm2 = 0.01;
     if (gap_area_mm2 > area_tolerance_mm2 ||
         excess_area_mm2 > area_tolerance_mm2 ||
-        overlap_area_mm2 > area_tolerance_mm2) {
+        m_overlap_area_mm2 > area_tolerance_mm2) {
         BOOST_LOG_TRIVIAL(error)
             << "[FiberContributorAudit] gap_area_mm2=" << gap_area_mm2
             << " excess_area_mm2=" << excess_area_mm2
-            << " overlap_area_mm2=" << overlap_area_mm2;
+            << " overlap_area_mm2=" << m_overlap_area_mm2;
         throw Slic3r::RuntimeError("SurfaceFill contributor partition audit failed");
     }
 }
@@ -472,7 +472,10 @@ void finalize_surface_fill_contributors(const Layer& layer, std::vector<SurfaceF
             owner.effective_domain = union_ex(owner.effective_domain);
         }
 
-        audit_surface_fill_contributors(fill);
+        SurfaceFillContributorAudit audit;
+        for (const FillDomainContributor& contributor : fill.contributors)
+            audit.add(contributor.effective_domain);
+        audit.check(fill.expolygons);
     }
 }
 
