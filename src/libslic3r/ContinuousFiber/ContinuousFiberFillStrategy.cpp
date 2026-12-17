@@ -1,6 +1,7 @@
 #include "ContinuousFiberFillStrategy.hpp"
 
 #include "../ClipperUtils.hpp"
+#include "../clipper.hpp"
 #include "../AABBTreeLines.hpp"
 #include "../Geometry.hpp"
 #include "../Geometry/ArcWelder.hpp"
@@ -1747,7 +1748,7 @@ ExPolygons fiber_region_offset(const ExPolygons& material, double distance_mm, C
         offset.AddPath(path, join, ClipperLib::etClosedPolygon);
     ClipperLib::Paths paths;
     offset.Execute(paths, scale_(distance_mm));
-    return ClipperPaths_to_Slic3rExPolygons(paths, true);
+    return clipper6_union_to_expolygons(paths);
 }
 } // namespace
 
@@ -1769,7 +1770,7 @@ ExPolygons fiber_contour_coverage(const Polyline& path, double radius_mm)
             path.points.front() == path.points.back() ? ClipperLib::etClosedLine : ClipperLib::etOpenButt);
     ClipperLib::Paths paths;
     offset.Execute(paths, scale_(radius_mm));
-    return ClipperPaths_to_Slic3rExPolygons(paths, true);
+    return clipper6_union_to_expolygons(paths);
 }
 
 FiberContourCandidates ContinuousFiberFillStrategy::generate_contour_level(
@@ -1887,9 +1888,9 @@ bool simplified_resin_is_safe(const ExtrusionPath& path, const ExPolygons& core)
         // native XY/IJ output grid; ambiguous endpoint collapse was rejected above.
         padding = EPSILON + 3*std::sqrt(2.0)*quantum + 2*std::sqrt(2.0)*SCALING_FACTOR;
     } else line = path.polyline.to_polyline();
-    const auto footprint = offset(line, float(scale_(0.5*path.width + padding)), ClipperLib::jtRound,
-        double(SCALED_EPSILON), path.is_closed() ? ClipperLib::etClosedLine :
-            has_arcs ? ClipperLib::etOpenRound : ClipperLib::etOpenButt);
+    const auto footprint = offset(line, float(scale_(0.5*path.width + padding)), jtRound,
+        double(SCALED_EPSILON), path.is_closed() ? etClosedLine :
+            has_arcs ? etOpenRound : etOpenButt);
     const auto nearby = ClipperUtils::clip_clipper_polygons_with_subject_bbox(core,
         get_extents(footprint).inflated(SCALED_EPSILON));
     return intersection_ex(nearby, union_ex(footprint), ApplySafetyOffset::No).empty();
@@ -2012,7 +2013,7 @@ void ContinuousFiberFillStrategy::constrain_resin_paths(
             // reach any segment of this native collection's centerlines.
             auto nearby = intersection_ex(protected_core, ExPolygons{ExPolygon(query.polygon())}, ApplySafetyOffset::No);
             result = limits.emplace(width, QueryPolygons(to_polygons(offset_ex(nearby, float(scale_(radius)),
-                ClipperLib::jtRound, double(SCALED_EPSILON))))).first;
+                jtRound, double(SCALED_EPSILON))))).first;
         }
         return result->second;
     };
@@ -2025,8 +2026,8 @@ void ContinuousFiberFillStrategy::constrain_resin_paths(
         // extrusion has butt caps: a legal endpoint must not be shortened just
         // because that conservative query touches protected material.
         const auto footprint = offset(path.polyline.to_polyline(), float(scale_(0.5*path.width)),
-            ClipperLib::jtRound, double(SCALED_EPSILON),
-            path.is_closed() ? ClipperLib::etClosedLine : ClipperLib::etOpenButt);
+            jtRound, double(SCALED_EPSILON),
+            path.is_closed() ? etClosedLine : etOpenButt);
         const auto nearby_core = core.query(get_extents(footprint).inflated(SCALED_EPSILON));
         return !intersection_ex(nearby_core, union_ex(footprint), ApplySafetyOffset::No).empty();
     };

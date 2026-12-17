@@ -298,8 +298,8 @@ void compare_original_impl(Library& library, const CalibrationRequest& request)
         print.is_BBL_printer() = reference.presets().is_bbl_vendor();
         print.apply(model, config);
         print.set_calib_params(reference.print_params());
-        Slic3r::StringObjectException warning;
-        const auto error = print.validate(&warning);
+        std::vector<Slic3r::StringObjectException> warnings;
+        const auto error = print.validate(&warnings);
         INFO(error.string);
         REQUIRE(error.string.empty());
         print.process();
@@ -332,7 +332,7 @@ void compare_original_impl(Library& library, const CalibrationRequest& request)
             repeated.is_BBL_printer() = reference.presets().is_bbl_vendor();
             repeated.apply(model, config);
             repeated.set_calib_params(reference.print_params());
-            repeated.validate(&warning);
+            repeated.validate(&warnings);
             repeated.process();
             const auto repeat_path = path + ".repeat.gcode";
             files.paths.push_back(repeat_path);

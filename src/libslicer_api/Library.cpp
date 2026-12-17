@@ -30,6 +30,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <openssl/evp.h>
 
 #include <algorithm>
@@ -4094,6 +4095,36 @@ std::string switch_option_value(const Slic3r::DynamicPrintConfig& config, const 
     return slot < values.size() ? values[slot] : std::string{};
 }
 
+bool same_expanded_process_option(const Slic3r::DynamicPrintConfig& selected,
+    const Slic3r::DynamicPrintConfig& edited, const std::string& key)
+{
+    if (Slic3r::print_options_with_variant.count(key) == 0)
+        return false;
+    const auto* original = selected.option(key);
+    const auto* expanded = dynamic_cast<const Slic3r::ConfigOptionVectorBase*>(edited.option(key));
+    const auto* ids = edited.option<Slic3r::ConfigOptionInts>("print_extruder_id");
+    const auto* variants = edited.option<Slic3r::ConfigOptionStrings>("print_extruder_variant");
+    if (!original || !expanded || expanded->size() <= 1 || !ids || !variants ||
+        ids->size() != expanded->size() || variants->size() != expanded->size())
+        return false;
+
+    auto projected = std::unique_ptr<Slic3r::ConfigOptionVectorBase>(
+        static_cast<Slic3r::ConfigOptionVectorBase*>(expanded->clone()));
+    if (const auto* compact = dynamic_cast<const Slic3r::ConfigOptionVectorBase*>(original)) {
+        if (compact->type() != expanded->type() || compact->size() != 1 || compact->is_nil(0))
+            return false;
+        projected->set(std::vector<const Slic3r::ConfigOption*>{original});
+    } else if (!original->is_scalar() || original->is_nil() ||
+        original->type() + Slic3r::coVectorType != expanded->type() ||
+        !projected->deserialize(original->serialize()) || projected->size() != 1 || projected->is_nil(0)) {
+        return false;
+    }
+
+    // Use the native scalar/single-column projection. Keep the original values for the review.
+    projected->resize(expanded->size());
+    return *projected == *expanded;
+}
+
 std::vector<PrinterSwitchReview::Preset> native_switch_differences(
     Slic3r::PresetBundle& source, const Slic3r::PresetWithVendorProfile& new_printer)
 {
@@ -4137,7 +4168,8 @@ std::vector<PrinterSwitchReview::Preset> native_switch_differences(
             const bool transferable = review.transfer_allowed && !(different_variant && variant_specific);
             auto before = switch_option_value(selected.config, key);
             auto after = switch_option_value(edited.config, key);
-            if (before != after)
+            if (before != after && !(type == SwitchPreset::Process && index == std::string::npos &&
+                same_expanded_process_option(selected.config, edited.config, base)))
                 review.changes.push_back({key, std::move(before), std::move(after), transferable});
         }
         if (!review.changes.empty())
@@ -5711,7 +5743,11 @@ SliceResult Library::slice_impl(const SliceRequest& request,
                     result.diagnostics.push_back({"model", "Model file does not exist: " + path, false});
                     return result;
                 }
-                Slic3r::Model source = Slic3r::Model::read_from_file(path);
+                const bool is_step = boost::iends_with(path, ".step") || boost::iends_with(path, ".stp");
+                Slic3r::Model source = is_step
+                    ? Slic3r::Model::read_from_step(path, Slic3r::LoadStrategy::AddDefaultInstances,
+                          {}, {}, {}, 0.003, 0.5, false)
+                    : Slic3r::Model::read_from_file(path);
                 if (!input.support_enforcer_paths.empty() && source.objects.size() != 1) {
                     result.diagnostics.push_back({
                         "support",
@@ -5838,11 +5874,11 @@ SliceResult Library::slice_impl(const SliceRequest& request,
         if (fiber_calibration) print.set_fiber_calibration_plan(calibration->impl_->fiber_plan);
         validate_effective_mask_regions(print, mask_volume_ids);
 
-        Slic3r::StringObjectException warning;
-        const Slic3r::StringObjectException validation_error = print.validate(&warning);
-        if (!warning.string.empty()) {
-            result.diagnostics.push_back(
-                {"validation", warning.string, true, warning.opt_key});
+        std::vector<Slic3r::StringObjectException> warnings;
+        const Slic3r::StringObjectException validation_error = print.validate(&warnings);
+        for (const auto& warning : warnings) {
+            if (!warning.string.empty())
+                result.diagnostics.push_back({"validation", warning.string, true, warning.opt_key});
         }
         if (!validation_error.string.empty()) {
             result.diagnostics.push_back(

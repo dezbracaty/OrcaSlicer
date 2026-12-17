@@ -1,13 +1,18 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <numeric>
+#include <optional>
+#include <set>
 
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Format/OBJ.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
@@ -100,10 +105,12 @@ SliceResult slice_to_gcode(const Model &model, const DynamicPrintConfig &config)
     Print print;
     print.apply(model, config);
 
-    StringObjectException warning;
-    StringObjectException error = print.validate(&warning);
+    std::vector<StringObjectException> warnings;
+    StringObjectException error = print.validate(&warnings);
     CAPTURE(error.string);
-    CAPTURE(warning.string);
+    for (const auto& warning : warnings) {
+        CAPTURE(warning.string);
+    }
     REQUIRE(error.string.empty());
 
     print.process();
@@ -247,6 +254,58 @@ SCENARIO("Slice model to G-code without support", "[slicing][gcode]")
 
     expect_printable_gcode(result);
     CHECK(result.support_layer_count == 0);
+}
+
+SCENARIO("IdeaFormer belt preset exports remapped deposition", "[slicing][gcode][BeltBrim]")
+{
+    setup_test_dirs();
+    PresetBundle bundle;
+    const auto profile_dir = boost::filesystem::path(Slic3r::resources_dir()) / "profiles";
+    PresetBundle filament_library;
+    filament_library.load_vendor_configs_from_json(profile_dir.string(), PresetBundle::ORCA_FILAMENT_LIBRARY,
+        PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent);
+    bundle.load_vendor_configs_from_json(profile_dir.string(), "IdeaFormer", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::EnableSilent, &filament_library);
+    const auto* machine = bundle.printers.find_preset("IdeaFormer IR3 V2 0.4 nozzle");
+    const auto* process = bundle.prints.find_preset("0.20mm Standard @IdeaFormer IR3 V2");
+    const auto* material = bundle.filaments.find_preset("Generic PLA @IdeaFormer IR3 V2");
+    REQUIRE(machine);
+    REQUIRE(process);
+    REQUIRE(material);
+
+    auto config = base_print_config();
+    config.apply(machine->config);
+    config.apply(process->config);
+    config.apply(material->config);
+    REQUIRE(config.opt_bool("belt_printer"));
+    const Model model = load_obj_model("20mm_cube.obj");
+    const auto result = slice_to_gcode(model, config);
+    expect_printable_gcode(result);
+
+    GCodeReader reader;
+    reader.apply_config(config);
+    if (const auto* output_path = std::getenv("LIBSLICER_BELT_SMOKE_GCODE")) {
+        std::ofstream output(output_path);
+        output << result.content;
+        REQUIRE(output.good());
+    }
+
+    size_t remapped_segments = 0;
+    std::set<float> machine_layer_heights;
+    std::optional<double> layer_z;
+    reader.parse_buffer(result.content, [&](GCodeReader& position, const GCodeReader::GCodeLine& line) {
+        if (line.raw().compare(0, 3, ";Z:") == 0)
+            layer_z = std::stod(std::string(line.raw().substr(3)));
+        // The 250 mm bed reverses X about its maximum. The 45-degree frame
+        // scales slicing Z by sqrt(2), while deposition within a slice stays planar.
+        if (layer_z && line.extruding(position) && line.has_x() && line.has_y() && line.has_z() &&
+            line.x() >= 130.f && line.x() <= 170.f && std::abs(line.z() - *layer_z * std::sqrt(2.)) < 0.002) {
+            ++remapped_segments;
+            machine_layer_heights.insert(line.z());
+        }
+    });
+    CHECK(remapped_segments > 100);
+    CHECK(machine_layer_heights.size() > 10);
 }
 
 SCENARIO("Slice model to G-code with normal support", "[slicing][support][gcode]")

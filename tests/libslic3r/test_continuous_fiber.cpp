@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 
+#include "libslic3r/clipper.hpp"
 #include "libslic3r/ContinuousFiber/FiberIsland.hpp"
 #include "libslic3r/ContinuousFiber/FiberCoverageLedger.hpp"
 #include "libslic3r/ContinuousFiber/FiberPathFinalizer.hpp"
@@ -894,7 +895,7 @@ TEST_CASE("fiber E quantization carries residuals before cut only", "[Continuous
         for(size_t e=0;e<span.edges.size();++e){
             const double length=unscale<double>((span.geometry.points[e+1]-span.geometry.points[e]).cast<double>().norm());
             const double delta=length*span.edges[e].feed_mm_per_xy_mm*units;
-            ideal+=delta;naive+=GCodeFormatter::quantize_e(delta);emitted+=bound.spans()[s].commands[e].dE;
+            ideal+=delta;naive+=GCodeFormatter::quantize_e(delta, false);emitted+=bound.spans()[s].commands[e].dE;
             if(span.actively_feeds_fiber()){
                 CHECK(bound.spans()[s].commands[e].dE>0);++fed_edges;
                 CHECK(emitted==Catch::Approx(ideal).margin(.0000051));
@@ -1072,8 +1073,8 @@ TEST_CASE("fiber machine line certificates retain the original Clipper decision"
                 throw std::runtime_error("Fiber motion exceeds the configured tool working area");
             xy.push_back(point);
         }
-        if (xy.front() != xy.back() && total_length(diff_pl(Polylines{Polyline(std::move(xy))},
-            limits.line_xy.empty() ? offset_ex(limits.tip_xy, 1.0f) : limits.line_xy)) > scale_(0.00001))
+        if (xy.front() != xy.back() && clipper6_outside_length(Polyline(std::move(xy)),
+            limits.line_xy.empty() ? offset_ex(limits.tip_xy, 1.0f) : limits.line_xy) > scale_(0.00001))
             throw std::runtime_error("Fiber motion crosses a configured machine exclusion area");
     };
     const auto outcome = [](const auto& operation) -> std::string {
@@ -1483,7 +1484,7 @@ TEST_CASE("fiber writer owns linear feed and rejects generic retract repair", "[
     GCodeWriter writer;
     writer.apply_print_config(config);
     writer.set_extruders({0, 1});
-    CHECK(writer.toolchange(1).find("T1") != std::string::npos);
+    CHECK(writer.toolchange(1, 0).find("T1") != std::string::npos);
     CHECK(writer.set_temperature(190, false, 1).find("T1") != std::string::npos);
     CHECK(writer.set_temperature(210, false, 0).find("T0") != std::string::npos);
     writer.filament()->extrude(20);
@@ -1504,7 +1505,7 @@ TEST_CASE("CFSYS toolchange clearance preserves existing and pending travel lift
     GCodeWriter writer;
     writer.apply_print_config(config);
     writer.set_extruders({0});
-    writer.toolchange(0);
+    writer.toolchange(0, 0);
     writer.set_position(Vec3d(100, 100, 5));
     const bool already_lifted = GENERATE(false, true);
     if (already_lifted) writer.eager_lift(LiftType::NormalLift);
@@ -1532,15 +1533,15 @@ TEST_CASE("per-call travel limits cover XY XYZ lifts", "[ContinuousFiber][fiber-
     const int branch = GENERATE(0, 1, 2, 3, 4, 5, 6, 7);
     const auto move = [&](std::optional<double> cap, double baseline = 350.0) {
         PrintConfig config;
-        config.travel_speed.value = baseline;
-        config.travel_speed_z.value = 120;
+        config.travel_speed.values = {baseline};
+        config.travel_speed_z.values = {120};
         config.z_hop.values = {2};
         config.travel_slope.values = {30};
-        config.enable_arc_fitting.value = branch == 6;
+        config.enable_arc_fitting.value = branch == 6 ? ArcFittingMode::Enabled : ArcFittingMode::Disabled;
         GCodeWriter writer;
         writer.apply_print_config(config);
         writer.set_extruders({0});
-        writer.toolchange(0);
+        writer.toolchange(0, 0);
         writer.set_is_first_layer(false);
         writer.set_position(Vec3d(100, 100, 5));
         writer.set_current_position_clear(branch != 3);
@@ -1586,9 +1587,9 @@ TEST_CASE("per-call travel limits cover XY XYZ lifts", "[ContinuousFiber][fiber-
 TEST_CASE("travel caps preserve pure Z and legacy first-layer speed choices", "[ContinuousFiber][fiber-approach][writer]")
 {
     PrintConfig config;
-    config.travel_speed.value = 350;
-    config.travel_speed_z.value = 120;
-    config.initial_layer_travel_speed = ConfigOptionFloatOrPercent(40, false);
+    config.travel_speed.values = {350};
+    config.travel_speed_z.values = {120};
+    config.initial_layer_travel_speed.values = {{40, false}};
     GCodeWriter writer;
     writer.apply_print_config(config);
     writer.set_position(Vec3d(100, 100, 5));
@@ -1620,7 +1621,7 @@ TEST_CASE("CFSYS fiber activation establishes zero PA after tool selection", "[C
     GCode generator;
     generator.apply_print_config(config);
     generator.writer().set_extruders({0, 1});
-    generator.writer().toolchange(0);
+    generator.writer().toolchange(0, 0);
     const auto first = generator.set_extruder(1, 0.2);
     INFO(first);
     const auto t1 = first.find("T1");
@@ -1636,7 +1637,7 @@ TEST_CASE("CFSYS fiber activation establishes zero PA after tool selection", "[C
     GCode other_protocol;
     other_protocol.apply_print_config(config);
     other_protocol.writer().set_extruders({0, 1});
-    other_protocol.writer().toolchange(0);
+    other_protocol.writer().toolchange(0, 0);
     CHECK(other_protocol.set_extruder(1, 0.2).find("SET_PRESSURE_ADVANCE") == std::string::npos);
 }
 
@@ -1699,7 +1700,7 @@ TEST_CASE("CFSYS cooling keeps explicit fan channels and material-specific speed
     GCode generator;
     generator.apply_print_config(config);
     generator.writer().set_extruders({0, 1});
-    generator.writer().toolchange(0);
+    generator.writer().toolchange(0, 0);
     generator.writer().set_position(Vec3d(100, 100, 1));
     CoolingBuffer cooling(generator);
     const std::string first_layer = cooling.process_layer("G4 S10\n", 0, true);
@@ -1736,11 +1737,11 @@ TEST_CASE("configured clearance follows physical tools without a fiber protocol"
     writer.apply_print_config(config);
     writer.set_extruders({0, 1, 2});
     CHECK_FALSE(writer.toolchange_requires_z_lift(0));
-    writer.toolchange(0);
+    writer.toolchange(0, 0);
     CHECK_FALSE(writer.toolchange_requires_z_lift(0));
     CHECK_FALSE(writer.toolchange_requires_z_lift(1));
     CHECK(writer.toolchange_requires_z_lift(2));
-    writer.toolchange(2);
+    writer.toolchange(2, 0);
     CHECK(writer.toolchange_requires_z_lift(0));
     writer.config.toolchange_z_lift.value = 0;
     CHECK_FALSE(writer.toolchange_requires_z_lift(0));
@@ -4715,10 +4716,12 @@ DynamicPrintConfig masked_print_config()
     };
     for (const auto& [key,value]:values) config.set_deserialize_strict(key,value);
     // An explicit command-only test machine; production profiles retain their scripts.
-    for (const auto& key : config.keys())
-        if (key.size() >= 6 && key.compare(key.size()-6,6,"_gcode") == 0 &&
-            key != "fiber_cut_gcode" && key != "emit_machine_limits_to_gcode")
+    for (const auto& key : config.keys()) {
+        const auto* option = config.option(key);
+        if (key.size() >= 6 && key.compare(key.size()-6,6,"_gcode") == 0 && key != "fiber_cut_gcode" &&
+            (option->type() == coString || option->type() == coStrings))
             config.set_deserialize_strict(key, "");
+    }
     return config;
 }
 }
@@ -6132,7 +6135,7 @@ TEST_CASE("open ring rotated corner gate follows the analytic retained child", "
 TEST_CASE("connected coordinate precision restores after exceptions without losing emitted Z", "[ContinuousFiber][OpenRingConnection][writer]")
 {
     PrintConfig config;GCodeWriter writer,other;
-    writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0);
+    writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0, 0);
     writer.set_position(Vec3d(0,0,.2));
     std::string precise,feed;
     REQUIRE_THROWS_AS(([&] {
@@ -6247,7 +6250,7 @@ TEST_CASE("fiber landing binds after plate transforms exactly once", "[Continuou
     auto candidate=path_from_points({{10,10},{10.00051,10},{60,10}});
     const auto result=finalize_independent(candidate,{rectangle(0,0,70,20)},config,test_id());
     REQUIRE(result.prepared);
-    PrintConfig machine;GCodeWriter writer;writer.apply_print_config(machine);writer.set_extruders({0});writer.toolchange(0);
+    PrintConfig machine;GCodeWriter writer;writer.apply_print_config(machine);writer.set_extruders({0});writer.toolchange(0, 0);
     writer.set_xy_offset(.00049,0);
     const auto bound=compile_fixture(result.prepared,result.prepared->logical_filament_id,0,0,1,"S0",&writer,{},.54);
     CHECK(bound.entry_targets.back().x()==Catch::Approx(11.99951).margin(1e-12)); // The route follows the configured 2mm, not the tiny first edge.
@@ -6835,7 +6838,7 @@ TEST_CASE("frozen geometry is certified for each late placement", "[ContinuousFi
 
 TEST_CASE("fiber writer checks actual intermediate commands and restores its hook", "[ContinuousFiber][Finalization]")
 {
-    PrintConfig config;GCodeWriter writer;writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0);
+    PrintConfig config;GCodeWriter writer;writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0, 0);
     const GCodeWriter::ScopedXYZPrecision precision(writer,6);
     writer.set_position(Vec3d(10.1234564,10.2345674,3.1234564));writer.set_current_position_clear(false);
     std::vector<std::pair<Vec3d,Vec3d>> checked;
@@ -7262,11 +7265,11 @@ TEST_CASE("fiber tasks with no accepted entities still require a completed execu
 
 TEST_CASE("fiber writer formats the checked feedrate for XYZ and every spiral segment", "[ContinuousFiber][Finalization]")
 {
-    PrintConfig config;config.travel_speed.value=500;config.initial_layer_travel_speed=ConfigOptionFloatOrPercent(100,false);
-    config.travel_speed_z.value=12;config.z_hop.values={1.};config.enable_arc_fitting.value=false;
+    PrintConfig config;config.travel_speed.values = {500};config.initial_layer_travel_speed.values = {{100, false}};
+    config.travel_speed_z.values = {12};config.z_hop.values={1.};config.enable_arc_fitting.value = ArcFittingMode::Disabled;
     config.retract_lift_above.values={0.};config.retract_lift_below.values={0.};
     const auto initialize=[&](GCodeWriter& writer) {
-        writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0);
+        writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0, 0);
         writer.set_position(Vec3d(10,10,1));writer.set_current_position_clear(true);
     };
     SECTION("actual XYZ F is shared by check and formatter") {
@@ -7395,7 +7398,7 @@ TEST_CASE("BBL fiber candidates preserve original solver used material decisions
     // No task table exists: this calls the real original mode solver. The
     // declared used set is checked against the actual sliced entities below.
     const auto original=ToolOrdering::get_recommended_filament_maps({used},&print,
-        fmmAutoForFlush,physical,geometric);
+        fmmAutoForFlush,physical,geometric).get_extruder_map(true);
     REQUIRE(original.size()==4);
     REQUIRE(original[0]==(conflicting_master?1:0));
     REQUIRE(original[1]==(conflicting_master?0:1));
@@ -7592,7 +7595,7 @@ TEST_CASE("native circular fiber retains exact targets IJ and quantized feed", "
             }
             if(source_span.actively_feeds_fiber())ideal+=length*source_span.edges[owner].feed_mm_per_xy_mm;
             else CHECK(command.dE==0);
-            emitted+=command.dE;CHECK(emitted==Catch::Approx(GCodeFormatter::quantize_e(ideal)).margin(1e-10));from=command.target;
+            emitted+=command.dE;CHECK(emitted==Catch::Approx(GCodeFormatter::quantize_e(ideal, false)).margin(1e-10));from=command.target;
         }
     }
 }
@@ -7882,7 +7885,7 @@ TEST_CASE("rounded native arc uses certified linear commands without reallocatin
     CHECK(execution.source_deviation_mm<=prepared.execution_deviation_mm);
     CHECK_NOTHROW(certify_fiber_coverage(prepared,execution,*context));
     PrintConfig config;config.use_relative_e_distances.value=false;
-    GCodeWriter writer;writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0);
+    GCodeWriter writer;writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0, 0);
     const GCodeWriter::ScopedXYZPrecision precision(writer,6);
     writer.set_position(execution.machine_target(execution.spans().front().from));
     std::string text;double ideal_e=0,emitted_e=0;size_t commands=0;
@@ -7897,7 +7900,7 @@ TEST_CASE("rounded native arc uses certified linear commands without reallocatin
             // must stay within its frozen geometric deviation budget.
             CHECK(std::abs(target.head<2>().norm()-10)<=prepared.execution_deviation_mm);
             ideal_e+=(target-from).norm()*prepared.spans[si].edges[command.source_primitive].feed_mm_per_xy_mm;
-            emitted_e+=command.dE;CHECK(emitted_e==Catch::Approx(GCodeFormatter::quantize_e(ideal_e)).margin(1e-10));
+            emitted_e+=command.dE;CHECK(emitted_e==Catch::Approx(GCodeFormatter::quantize_e(ideal_e, false)).margin(1e-10));
             const auto row=writer.emit_frozen_fiber_motion(target,command.dE,command.speed_mm_s);
             const auto coordinate=[&](char axis) {
                 const std::regex expression(std::string("(?:^| )")+axis+"([-0-9.]+)");std::smatch match;
@@ -7905,7 +7908,7 @@ TEST_CASE("rounded native arc uses certified linear commands without reallocatin
             };
             CHECK(coordinate('X')==Catch::Approx(target.x()).margin(1e-12));
             CHECK(coordinate('Y')==Catch::Approx(target.y()).margin(1e-12));
-            CHECK(coordinate('E')==Catch::Approx(GCodeFormatter::quantize_e(emitted_e)).margin(1e-10));
+            CHECK(coordinate('E')==Catch::Approx(GCodeFormatter::quantize_e(emitted_e, false)).margin(1e-10));
             text+=row;from=target;++commands;
         }
     }
@@ -7978,7 +7981,7 @@ TEST_CASE("native linear fallback retains rotated placed cut tails and cumulativ
                 ideal+=length*prepared.spans[si].edges[command.source_primitive].feed_mm_per_xy_mm;
             else CHECK(command.dE==0);
             if(span.kind==FiberMotionKind::PassiveDepositingAfterCut) {CHECK(command.dE==0);passive_length+=length;}
-            emitted+=command.dE;CHECK(emitted==Catch::Approx(GCodeFormatter::quantize_e(ideal)).margin(1e-9));from=to;
+            emitted+=command.dE;CHECK(emitted==Catch::Approx(GCodeFormatter::quantize_e(ideal, false)).margin(1e-9));from=to;
         }
     }
     CHECK(std::abs(passive_length-prepared.requested_passive_length_mm)<=prepared.passive_length_error_mm);
@@ -8231,11 +8234,28 @@ TEST_CASE("hole allocation and connected descendants match the original whole-do
         }
         return points(canonical);
     };
+    const auto ring_digest=[&](const Polygon& ring) {
+        // Canonicalize the starting vertex only. Winding and every vertex
+        // remain significant, including duplicate vertices if present.
+        std::vector<std::array<coord_t, 2>> vertices;
+        const size_t size=ring.points.size();
+        vertices.reserve(2*size);
+        for (const auto& p : ring.points) vertices.push_back({p.x(),p.y()});
+        for (size_t i=0;i<size;++i) vertices.push_back(vertices[i]);
+        const auto end=vertices.begin()+size;
+        auto start=std::min_element(vertices.begin(),end);
+        for (auto it=vertices.begin();it!=end;++it)
+            if (*it==*start && std::lexicographical_compare(it,it+size,start,start+size))
+                start=it;
+        Json ordered=Json::array();
+        for (auto it=start;it!=start+size;++it) ordered.push_back(*it);
+        return digest(ordered);
+    };
     const auto polygons=[&](const ExPolygons& regions) {
         Json out=Json::array();
         for(const auto& region:regions) {
-            Json holes=Json::array();for(const auto& hole:region.holes)holes.push_back(points(hole));
-            out.push_back({points(region.contour),holes});
+            Json holes=Json::array();for(const auto& hole:region.holes)holes.push_back(ring_digest(hole));
+            out.push_back({ring_digest(region.contour),holes});
         }
         return out;
     };
@@ -8316,10 +8336,17 @@ TEST_CASE("hole allocation and connected descendants match the original whole-do
         }
         actual.push_back(std::move(record));
     }
-    // Captured from bf946c941824's unmodified plan_ring_stage, not from the
-    // optimized output. Keeps rejected source intervals as well as executions.
-    std::ifstream input(std::string(TEST_DATA_DIR)+"/continuous_fiber/hole_query_reference.json");
+    // Keep the original whole-domain snapshot as the immutable base. The
+    // v2.5.3 overlay contains the recorded changes and start-normalized ring digests.
+    const std::string fixture_dir=std::string(TEST_DATA_DIR)+"/continuous_fiber/";
+    std::ifstream input(fixture_dir+"hole_query_reference.json");
     REQUIRE(input.good());Json expected;input>>expected;
+    std::ifstream overlay_input(fixture_dir+"hole_query_reference_v253.patch.json");
+    REQUIRE(overlay_input.good());Json overlay;overlay_input>>overlay;
+    REQUIRE(overlay.at("schema_version")==1);
+    REQUIRE(overlay.at("base")=="hole_query_reference.json");
+    expected=expected.patch(overlay.at("patch"));
+    REQUIRE(expected.size()==actual.size());
     std::string mismatch;
     std::function<bool(const Json&,const Json&,const std::string&,bool)> equal;
     equal=[&](const Json& a,const Json& b,const std::string& path,bool station) {
@@ -8523,7 +8550,7 @@ TEST_CASE("fiber zero-feed text retains motion in absolute and relative E modes"
     const auto execution=compile_fiber_execution(draft,*context,context->placements.front(),.2);
     const auto& commands=execution.spans().front().commands;REQUIRE(commands.size()==3);REQUIRE(commands[1].dE==0);
     PrintConfig config;config.gcode_flavor.value=gcfKlipper;config.use_relative_e_distances.value=relative;
-    GCodeWriter writer;writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0);
+    GCodeWriter writer;writer.apply_print_config(config);writer.set_extruders({0});writer.toolchange(0, 0);
     const GCodeWriter::ScopedXYZPrecision precision(writer,6);writer.set_position(Vec3d(0,0,.2));writer.filament()->extrude(base);
     std::ostringstream prefix;prefix<<std::setprecision(17)<<"G90\n"<<(relative?"M83\n":"M82\n")<<"G92 E"<<base<<"\nG1 X0 Y0 Z0.2 F600\n";
     std::string text=prefix.str()+zero_e_begin(units);double frozen_total=0;

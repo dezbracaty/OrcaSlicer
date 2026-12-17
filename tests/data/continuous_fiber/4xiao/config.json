@@ -1,4 +1,10 @@
 {
+  "schema_version": 2,
+  "migration": {
+    "from_schema_version": 1,
+    "orca_revision": "40c05129f566f3aef354ef4f9a6b3761fc678365",
+    "retired_settings": {"silent_mode": "0"}
+  },
   "selection": {
     "machine_model_id": "CFSYS Alpha500 Printer",
     "machine_variant_id": "0.4",
@@ -569,7 +575,6 @@
     "seam_slope_steps": "10",
     "seam_slope_type": "none",
     "set_other_flow_ratios": "0",
-    "silent_mode": "0",
     "single_extruder_multi_material": "0",
     "single_extruder_multi_material_priming": "0",
     "single_loop_draft_shield": "0",

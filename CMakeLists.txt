@@ -46,6 +46,18 @@ set(ENV{CMAKE_FETCH_CACHE} "${CMAKE_FETCH_CACHE}")
 message(STATUS "Fetch cache directory: ${CMAKE_FETCH_CACHE}")
 
 set(ORCA_DEPS_INSTALL_PATHS "" CACHE INTERNAL "Per-dep install roots")
+option(LIBSLICER_INSTALL_MACOS_OCCT_RUNTIME
+    "Bundle the selected shared OCCT 7.8.1 runtime in the standalone macOS arm64 SDK" OFF)
+if(LIBSLICER_INSTALL_MACOS_OCCT_RUNTIME)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT LIBSLICER_IS_TOP_LEVEL
+            OR NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64"
+            OR CMAKE_VERSION VERSION_LESS 3.16 OR IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+        message(FATAL_ERROR "Bundling OCCT requires a standalone macOS arm64 build, CMake 3.16+, and a relative library install directory")
+    endif()
+    if(NOT LIBSLICER_EXTERNAL_OCCT_DIR)
+        message(FATAL_ERROR "Bundling OCCT requires LIBSLICER_EXTERNAL_OCCT_DIR pointing to shared OCCT 7.8.1")
+    endif()
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/deps/fetch_deps.cmake")
 
 # No compiled source consumes GIT_COMMIT_HASH. Keep its fixed fallback in
@@ -67,6 +79,11 @@ option(SLIC3R_STATIC "Link fetched dependencies statically where supported" ${SL
 option(SLIC3R_PCH "Use precompiled headers" ON)
 option(SLIC3R_ASAN "Enable ASan on Clang and GCC" OFF)
 option(LIBSLICER_BUILD_TESTS "Build libslicer tests" ${LIBSLICER_IS_TOP_LEVEL})
+# The GUI, CAD editor and profiler sources are physically absent from this library build.
+set(SLIC3R_GUI OFF)
+set(SLIC3R_CAD OFF)
+set(SLIC3R_PROFILE OFF)
+set(SLIC3R_RESOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
 if (APPLE)
     set(CMAKE_FIND_FRAMEWORK LAST)
@@ -90,6 +107,10 @@ include_directories(SYSTEM ${LIBDIR}/libigl)
 
 function(encoding_check TARGET)
 endfunction()
+
+if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(IS_CLANG_CL TRUE)
+endif()
 
 if (MSVC)
     add_compile_options(-bigobj /Zi /FS /wd4244 /wd4267 /wd4018 /wd4305)
@@ -162,7 +183,7 @@ if (APPLE)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror=partial-availability -Werror=unguarded-availability -Werror=unguarded-availability-new")
 endif ()
 
-add_definitions(-DwxUSE_UNICODE -D_UNICODE -DUNICODE -DWXINTL_NO_GETTEXT_MACRO -DwxNO_UNSAFE_WXSTRING_CONV)
+add_definitions(-D_UNICODE -DUNICODE)
 
 if(SLIC3R_STATIC)
     set(Boost_USE_STATIC_LIBS ON)
@@ -183,9 +204,9 @@ find_package(Eigen3 5.0.1 REQUIRED)
 find_package(TBB REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
-find_package(EXPAT REQUIRED)
+find_package(EXPAT 2.10.0 REQUIRED)
 find_package(PNG REQUIRED)
-find_package(Freetype REQUIRED)
+find_package(cereal REQUIRED)
 find_package(NLopt 1.4 REQUIRED)
 find_package(libnoise REQUIRED)
 
@@ -218,14 +239,10 @@ target_link_libraries(boost_libs INTERFACE
     Boost::thread
 )
 
-if(NOT TARGET cereal::cereal)
-    find_package(cereal REQUIRED)
-    if(TARGET cereal::cereal)
-        set_target_properties(cereal::cereal PROPERTIES IMPORTED_GLOBAL TRUE)
-    else()
-        add_library(cereal::cereal ALIAS cereal)
-    endif()
-endif()
+if (NOT TARGET cereal::cereal)
+    set_target_properties(cereal PROPERTIES IMPORTED_GLOBAL TRUE)
+    add_library(cereal::cereal ALIAS cereal)
+endif ()
 
 function(slic3r_remap_configs targets from_Cfg to_Cfg)
     if(MSVC)
@@ -297,6 +314,10 @@ install(TARGETS libslicer_api
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
 )
+if(LIBSLICER_INSTALL_MACOS_OCCT_RUNTIME)
+    configure_file(cmake/InstallMacOSOCCT.cmake.in InstallMacOSOCCT.cmake @ONLY)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallMacOSOCCT.cmake")
+endif()
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/libslicer"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
@@ -307,6 +328,7 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/OrcaFilamentLibrary.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/Flashforge.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/BBL.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/IdeaFormer.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/CFSYS.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/P3.json"
     DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}/profiles"
@@ -318,6 +340,7 @@ install(DIRECTORY
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/OrcaFilamentLibrary"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/Flashforge"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/BBL"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/IdeaFormer"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/CFSYS"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/P3"
     DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}/profiles"

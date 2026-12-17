@@ -55,6 +55,15 @@ and keep the SDK and application's deployment targets compatible.
 | `LIBSLICER_BUILD_TESTS` | `ON` standalone, `OFF` as a subdirectory | Enable test targets. Build presets select only `libslicer`; build tests explicitly. |
 | `SLIC3R_PCH` | `ON` | Use precompiled headers. |
 | `SLIC3R_STATIC` | `ON`, unless overridden by the environment | Link fetched dependencies statically where supported. The public library remains shared. |
+| `LIBSLICER_INSTALL_MACOS_OCCT_RUNTIME` | `OFF` | Bundle the selected shared OCCT runtime for a relocatable, standalone macOS arm64 SDK. |
+
+To ship a standalone macOS arm64 SDK, configure with
+`-DLIBSLICER_INSTALL_MACOS_OCCT_RUNTIME=ON` and point
+`-DLIBSLICER_EXTERNAL_OCCT_DIR` to the `OpenCASCADEConfig.cmake` directory
+of a shared OCCT 7.8.1 Release package. Installation puts the runtime next
+to the SDK library in `lib/libslicer-occt` and ad-hoc signs the installed
+dylibs after making their dependency paths relative. Applications that
+provide their own OCCT should leave the bundle option off.
 
 The macOS arm64 public artifact is
 `build-libslicer/release/arm64/src/libslicer_api/liblibslicer.dylib`; the internal

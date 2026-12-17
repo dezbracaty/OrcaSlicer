@@ -327,8 +327,8 @@ TEST_CASE("native flow scene preserves a reordered physical tool and nozzle", "[
     auto model = host.plate_model(0);
     Print print; print.set_plate_origin(Vec3d::Zero());
     print.apply(model, host.full_config());
-    StringObjectException warning;
-    CHECK(print.validate(&warning).string.empty());
+    std::vector<StringObjectException> warnings;
+    CHECK(print.validate(&warnings).string.empty());
     print.process();
     CHECK(print.get_slice_used_filaments(false) == std::vector<unsigned>{1});
     CHECK(print.config().filament_map.get_at(1) == 2);

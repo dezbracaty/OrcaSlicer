@@ -1,24 +1,17 @@
 cmake_minimum_required(VERSION 3.16)
 
-# ----------------------------------------------------------------------------
-# EXPAT (static build from vendored source at deps/EXPAT/expat/)
-#
-# Unlike the other fetch scripts this one has no download/extract/patch path:
-# the source is already in-tree and pinned to a specific snapshot. Only the
-# build and install directories live in the shared fetch cache, keyed by
-# the current build type so they don't collide across Debug/Release runs.
-# ----------------------------------------------------------------------------
-
-# Pseudo-version used only to key the cache directory. Bump if the vendored
-# source is replaced with a different upstream snapshot.
+# Keep the product fetch/cache entry, using the pinned upstream parser release.
 if(NOT DEFINED EXPAT_VERSION)
-    set(EXPAT_VERSION "vendored" CACHE STRING "EXPAT version tag (vendored source)")
+    set(EXPAT_VERSION "2.10.0" CACHE STRING "EXPAT version to build")
 endif()
-
-set(EXPAT_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/expat")
-
-if(NOT EXISTS "${EXPAT_SOURCE_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "EXPAT vendored source not found at ${EXPAT_SOURCE_DIR}")
+if(NOT DEFINED EXPAT_URL)
+    set(EXPAT_URL "https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-${EXPAT_VERSION}.tar.gz")
+endif()
+if(NOT DEFINED EXPAT_URL_HASH)
+    if(NOT EXPAT_VERSION STREQUAL "2.10.0")
+        message(FATAL_ERROR "Provide EXPAT_URL and its original EXPAT_URL_HASH for another release")
+    endif()
+    set(EXPAT_URL_HASH "SHA256=5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c")
 endif()
 
 if(NOT DEFINED ENV{CMAKE_FETCH_CACHE})
@@ -28,7 +21,9 @@ if(NOT DEFINED ENV{CMAKE_FETCH_CACHE})
 endif()
 
 file(TO_CMAKE_PATH "$ENV{CMAKE_FETCH_CACHE}" FETCH_CACHE_DIR)
-set(EXPAT_CACHE_DIR "${FETCH_CACHE_DIR}/expat-${EXPAT_VERSION}")
+set(EXPAT_CACHE_DIR "${FETCH_CACHE_DIR}/expat-v${EXPAT_VERSION}")
+set(EXPAT_SOURCE_DIR "${EXPAT_CACHE_DIR}/src")
+set(EXPAT_ARCHIVE "${EXPAT_CACHE_DIR}/expat-${EXPAT_VERSION}.tar.gz")
 
 if(DEFINED EXPAT_BUILD_TYPE)
     set(EXPAT_ACTUAL_BUILD_TYPE "${EXPAT_BUILD_TYPE}")
@@ -47,7 +42,7 @@ set(EXPAT_INSTALL_DIR "${EXPAT_CACHE_DIR}/${FETCH_CACHE_ARCH}/install-${EXPAT_AC
 
 message(STATUS "")
 message(STATUS "🔧 EXPAT 库缓存管理")
-message(STATUS "   EXPAT 版本: ${EXPAT_VERSION} (vendored)")
+message(STATUS "   EXPAT 版本: ${EXPAT_VERSION}")
 message(STATUS "   构建类型: ${EXPAT_ACTUAL_BUILD_TYPE}")
 message(STATUS "   源码目录: ${EXPAT_SOURCE_DIR}")
 message(STATUS "   构建目录: ${EXPAT_BUILD_DIR}")
@@ -108,6 +103,21 @@ elseif(EXPAT_STATUS STREQUAL "BUILT_NOT_INSTALLED")
     endif()
 
 else() # SOURCE_ONLY
+    if(NOT EXISTS "${EXPAT_SOURCE_DIR}/CMakeLists.txt")
+        gplatform_download("${EXPAT_URL}" "${EXPAT_ARCHIVE}"
+            EXPECTED_HASH "${EXPAT_URL_HASH}" STATUS _expat_download_status)
+        list(GET _expat_download_status 0 _expat_download_result)
+        if(NOT _expat_download_result EQUAL 0)
+            message(FATAL_ERROR "EXPAT download failed: ${_expat_download_status}")
+        endif()
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xf "${EXPAT_ARCHIVE}"
+            WORKING_DIRECTORY "${EXPAT_CACHE_DIR}" RESULT_VARIABLE _expat_extract_result)
+        if(NOT _expat_extract_result EQUAL 0 OR
+           NOT EXISTS "${EXPAT_CACHE_DIR}/expat-${EXPAT_VERSION}/CMakeLists.txt")
+            message(FATAL_ERROR "Cannot extract the verified EXPAT release")
+        endif()
+        file(RENAME "${EXPAT_CACHE_DIR}/expat-${EXPAT_VERSION}" "${EXPAT_SOURCE_DIR}")
+    endif()
     message(STATUS "🔨 开始构建 EXPAT...")
 
     set(EXPAT_GENERATOR "")
@@ -150,16 +160,31 @@ else() # SOURCE_ONLY
         endif()
     endif()
 
+    set(_expat_c_flags)
+    if(MSVC)
+        list(APPEND _expat_c_flags "-DCMAKE_C_FLAGS:STRING=${CMAKE_C_FLAGS} /utf-8")
+    endif()
     execute_process(
         COMMAND ${CMAKE_COMMAND}
             -S ${EXPAT_SOURCE_DIR}
             -B ${EXPAT_BUILD_DIR}
             ${GENERATOR_ARGS}
             ${FETCH_DEPS_FORWARD_ARGS}
+            ${_expat_c_flags}
             -DCMAKE_BUILD_TYPE=${EXPAT_ACTUAL_BUILD_TYPE}
             -DCMAKE_INSTALL_PREFIX=${EXPAT_INSTALL_DIR}
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
             -DBUILD_SHARED_LIBS=OFF
+            -DEXPAT_SHARED_LIBS=OFF
+            -DEXPAT_DTD=ON
+            -DEXPAT_GE=ON
+            -DEXPAT_BUILD_TOOLS=OFF
+            -DEXPAT_BUILD_EXAMPLES=OFF
+            -DEXPAT_BUILD_TESTS=OFF
+            -DEXPAT_BUILD_DOCS=OFF
+            -DEXPAT_BUILD_FUZZERS=OFF
+            -DEXPAT_BUILD_PKGCONFIG=OFF
+            -DEXPAT_ENABLE_INSTALL=ON
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON
             -DCMAKE_DEBUG_POSTFIX=d
         RESULT_VARIABLE config_result

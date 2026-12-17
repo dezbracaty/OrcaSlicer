@@ -123,7 +123,7 @@ ExPolygons FiberCoverageLedger::resin_protected_core() const
             auto band = contact_bands.find(overlap);
             if (band == contact_bands.end())
                 band = contact_bands.emplace(overlap, offset_ex(residual, float(scale_(overlap)),
-                    ClipperLib::jtRound, double(SCALED_EPSILON))).first;
+                    jtRound, double(SCALED_EPSILON))).first;
             own = diff_ex(own, band->second, ApplySafetyOffset::No);
         }
         append(protected_core, std::move(own));

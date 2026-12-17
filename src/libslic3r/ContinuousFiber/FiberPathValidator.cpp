@@ -1,4 +1,5 @@
 #include "FiberPathValidator.hpp"
+#include "../clipper.hpp"
 #include "../PrintBase.hpp"
 
 #include "../ClipperUtils.hpp"
@@ -93,6 +94,17 @@ ExPolygons hole_query_occupancy(const ExPolygons& footprint, const HoleQueryBand
 } // namespace continuous_fiber_detail
 
 namespace {
+ExPolygons union_certified_footprints(const ExPolygons& footprints)
+{
+    ClipperLib::Paths contours;
+    for (const ExPolygon& footprint : footprints) {
+        contours.push_back(footprint.contour.points);
+        for (const Polygon& hole : footprint.holes)
+            contours.push_back(hole.points);
+    }
+    return clipper6_union_to_expolygons(contours);
+}
+
 
 constexpr double interval_epsilon_mm = 1e-5;
 
@@ -979,7 +991,7 @@ FiberValidationResult FiberPathValidator::validate_impl(
         }
     }
 
-    result.physical_footprint = union_ex(result.physical_footprint);
+    result.physical_footprint = union_certified_footprints(result.physical_footprint);
     result.resin_exclusion = union_ex(result.resin_exclusion);
     result.outside_domain = union_ex(result.outside_domain);
     result.contour_to_infill_keepout = union_ex(result.contour_to_infill_keepout);
@@ -1155,7 +1167,7 @@ FiberValidationResult FiberPathValidator::validate_infill(
             }
         merge_validation(result, std::move(validated));
     }
-    result.physical_footprint = union_ex(result.physical_footprint);
+    result.physical_footprint = union_certified_footprints(result.physical_footprint);
     result.resin_exclusion = union_ex(result.resin_exclusion);
     result.outside_domain = union_ex(result.outside_domain);
     return result;
@@ -1405,7 +1417,7 @@ FiberContourPlanResult plan_ring_stage(
                     coverage_changed = !accepted.physical_footprint.empty() || !accepted.scheduled_footprint.empty();
                     merge_validation(result, std::move(accepted));
                     if (coverage_changed) {
-                        result.physical_footprint = union_ex(result.physical_footprint);
+                        result.physical_footprint = union_certified_footprints(result.physical_footprint);
                         layout_occupancy = result.scheduled_footprint.empty() ? result.physical_footprint :
                             union_ex(result.physical_footprint,result.scheduled_footprint);
                     }

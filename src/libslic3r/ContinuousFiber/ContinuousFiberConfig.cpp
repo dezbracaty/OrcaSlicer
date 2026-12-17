@@ -511,7 +511,8 @@ PrintRegionConfig resolve_resin_fill_config(const PrintRegionConfig& config)
     result.fill_multiline = config.fiber_resin_fill_multiline;
     result.infill_anchor = config.fiber_resin_fill_anchor;
     result.infill_anchor_max = config.fiber_resin_fill_anchor_max;
-    result.sparse_infill_speed = config.fiber_resin_fill_speed;
+    auto& resin_speeds = result.sparse_infill_speed.values;
+    resin_speeds.assign(std::max(size_t(1), resin_speeds.size()), config.fiber_resin_fill_speed.value);
     return result;
 }
 

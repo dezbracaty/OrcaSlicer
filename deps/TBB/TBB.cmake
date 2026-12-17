@@ -3,9 +3,8 @@ cmake_minimum_required(VERSION 3.16)
 # ----------------------------------------------------------------------------
 # Intel oneTBB (static build)
 #
-# The original PrusaSlicer/Orca flow patches one source file (cmake/compilers/
-# GNU.cmake) only when building inside Flatpak with GCC; that conditional is
-# preserved here so the fetch flow matches the historical behavior.
+# Keep the upstream MSVC and Flatpak/GCC compiler workaround files while
+# retaining the product fetch/cache entry and static-library contract.
 # ----------------------------------------------------------------------------
 
 if(NOT DEFINED TBB_VERSION)
@@ -15,11 +14,14 @@ endif()
 set(TBB_URL      "https://github.com/oneapi-src/oneTBB/archive/refs/tags/v${TBB_VERSION}.zip")
 set(TBB_URL_HASH "SHA256=83ea786c964a384dd72534f9854b419716f412f9d43c0be88d41874763e7bb47")
 
-# Conditional patch: Flatpak + GCC only (overrides cmake/compilers/GNU.cmake).
+# Compiler workaround selection follows the upstream platform conditions.
 set(TBB_PATCH_NEEDED FALSE)
-if(FLATPAK AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+if(MSVC)
     set(TBB_PATCH_NEEDED TRUE)
-    set(TBB_GNU_OVERRIDE "${CMAKE_CURRENT_LIST_DIR}/GNU.cmake")
+    set(TBB_COMPILER_FILE "MSVC.cmake")
+elseif(FLATPAK AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set(TBB_PATCH_NEEDED TRUE)
+    set(TBB_COMPILER_FILE "GNU.cmake")
 endif()
 
 if(NOT DEFINED ENV{CMAKE_FETCH_CACHE})
@@ -127,13 +129,13 @@ elseif(TBB_STATUS STREQUAL "BUILT_NOT_INSTALLED")
 
 elseif(TBB_STATUS STREQUAL "SOURCE_ONLY")
     if(TBB_PATCH_NEEDED AND NOT EXISTS "${TBB_PATCH_MARK}")
-        message(STATUS "🩹 应用 TBB GNU.cmake 覆盖 (Flatpak+GCC)")
+        message(STATUS "🩹 应用 TBB 编译器覆盖: ${TBB_COMPILER_FILE}")
         execute_process(
-            COMMAND ${CMAKE_COMMAND} -E copy ${TBB_GNU_OVERRIDE} ${TBB_SOURCE_DIR}/cmake/compilers/GNU.cmake
+            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_LIST_DIR}/${TBB_COMPILER_FILE} ${TBB_SOURCE_DIR}/cmake/compilers/${TBB_COMPILER_FILE}
             RESULT_VARIABLE _patch_result
         )
         if(NOT _patch_result EQUAL 0)
-            message(FATAL_ERROR "❌ TBB GNU.cmake 覆盖失败")
+            message(FATAL_ERROR "❌ TBB 编译器覆盖失败: ${TBB_COMPILER_FILE}")
         endif()
         file(WRITE "${TBB_PATCH_MARK}" "patched\n")
         message(STATUS "✅ TBB GNU.cmake 覆盖成功")
@@ -197,6 +199,9 @@ elseif(TBB_STATUS STREQUAL "SOURCE_ONLY")
             -DTBB_BUILD_SHARED=OFF
             -DTBB_BUILD_TESTS=OFF
             -DTBB_TEST=OFF
+            -DTBB_DISABLE_HWLOC_AUTOMATIC_SEARCH=ON
+            -DTBB_ENABLE_IPO=OFF
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON
             -DCMAKE_DEBUG_POSTFIX=_debug
         RESULT_VARIABLE config_result

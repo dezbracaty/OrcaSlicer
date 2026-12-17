@@ -3,7 +3,7 @@ include(FetchContent)
 
 # CGAL版本配置 - 可以通过CMAKE选项覆盖
 if(NOT DEFINED CGAL_VERSION)
-    set(CGAL_VERSION "5.6.3" CACHE STRING "CGAL version to build")
+    set(CGAL_VERSION "6.2.1" CACHE STRING "CGAL version to build")
 endif()
 
 # 自动计算主版本号
@@ -103,7 +103,7 @@ if(EXISTS "${CGAL_SOURCE_DIR}/CMakeLists.txt")
 endif()
 
 if(EXISTS "${CGAL_ZIP_FILE}")
-    set(_expected "5d577acb4a9918ccb960491482da7a3838f8d363aff47e14d703f19fd84733d4")
+    set(_expected "eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe")
     file(SHA256 "${CGAL_ZIP_FILE}" _actual)
     string(TOLOWER "${_actual}" _actual)
     if(_actual STREQUAL _expected)
@@ -407,7 +407,7 @@ elseif(CGAL_STATUS STREQUAL "ZIP_ONLY")
     )
 
     if(extract_result EQUAL 0)
-        # CGAL 解压后目录名形如 CGAL-5.6.3
+        # CGAL 解压后目录名形如 CGAL-6.2.1
         file(GLOB CGAL_EXTRACTED_DIRS "${CGAL_CACHE_DIR}/CGAL-*")
         list(FILTER CGAL_EXTRACTED_DIRS EXCLUDE REGEX "\\.zip$")
         list(GET CGAL_EXTRACTED_DIRS 0 CGAL_EXTRACTED_DIR)
@@ -448,7 +448,7 @@ else()
     gplatform_download(
         ${CGAL_DOWNLOAD_URL}
         ${CGAL_ZIP_FILE}
-        EXPECTED_HASH SHA256=5d577acb4a9918ccb960491482da7a3838f8d363aff47e14d703f19fd84733d4
+        EXPECTED_HASH SHA256=eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe
         STATUS download_status
         LOG download_log
         SHOW_PROGRESS

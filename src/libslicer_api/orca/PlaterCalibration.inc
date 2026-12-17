@@ -41,11 +41,11 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
 
     //Orca: find acceleration to use in the test
-    auto accel = print_config.option<ConfigOptionFloat>("outer_wall_acceleration")->value; // get the outer wall acceleration
+    auto accel = print_config.get_abs_value_at("outer_wall_acceleration", params.extruder_id); // get the outer wall acceleration
     if (accel == 0) // if outer wall accel isnt defined, fall back to inner wall accel
-        accel = print_config.option<ConfigOptionFloat>("inner_wall_acceleration")->value;
+        accel = print_config.get_abs_value_at("inner_wall_acceleration", params.extruder_id);
     if (accel == 0) // if inner wall accel is not defined fall back to default accel
-        accel = print_config.option<ConfigOptionFloat>("default_acceleration")->value;
+        accel = print_config.get_abs_value_at("default_acceleration", params.extruder_id);
     // Orca: Set all accelerations except first layer, as the first layer accel doesnt affect the PA test since accel
     // is set to the travel accel before printing the pattern.
     if (accels.empty()) {
@@ -57,35 +57,35 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
         // set max acceleration in case of batch mode to get correct test pattern size
         accel = *std::max_element(accels.begin(), accels.end());
     }
-    print_config.set_key_value( "outer_wall_acceleration", new ConfigOptionFloat(accel));
+    print_config.set_key_value( "outer_wall_acceleration", new ConfigOptionFloatsNullable{accel});
     print_config.set_key_value( "print_sequence", new ConfigOptionEnum(PrintSequence::ByLayer));
 
     //Orca: find jerk value to use in the test
-    if(!has_junction_deviation(printer_config) && print_config.option<ConfigOptionFloat>("default_jerk")->value > 0){ // we have set a jerk value
-        auto jerk = print_config.option<ConfigOptionFloat>("outer_wall_jerk")->value; // get outer wall jerk
+    if(!has_junction_deviation(printer_config) && print_config.get_abs_value_at("default_jerk", params.extruder_id) > 0){ // we have set a jerk value
+        auto jerk = print_config.get_abs_value_at("outer_wall_jerk", params.extruder_id); // get outer wall jerk
         if (jerk == 0) // if outer wall jerk is not defined, get inner wall jerk
-            jerk = print_config.option<ConfigOptionFloat>("inner_wall_jerk")->value;
+            jerk = print_config.get_abs_value_at("inner_wall_jerk", params.extruder_id);
         if (jerk == 0) // if inner wall jerk is not defined, get the default jerk
-            jerk = print_config.option<ConfigOptionFloat>("default_jerk")->value;
+            jerk = print_config.get_abs_value_at("default_jerk", params.extruder_id);
 
         //Orca: Set jerk values. Again first layer jerk should not matter as it is reset to the travel jerk before the
         // first PA pattern is printed.
-        print_config.set_key_value( "default_jerk", new ConfigOptionFloat(jerk));
-        print_config.set_key_value( "outer_wall_jerk", new ConfigOptionFloat(jerk));
-        print_config.set_key_value( "inner_wall_jerk", new ConfigOptionFloat(jerk));
-        print_config.set_key_value( "top_surface_jerk", new ConfigOptionFloat(jerk));
-        print_config.set_key_value( "infill_jerk", new ConfigOptionFloat(jerk));
-        print_config.set_key_value( "travel_jerk", new ConfigOptionFloat(jerk));
+        print_config.set_key_value( "default_jerk", new ConfigOptionFloatsNullable{jerk});
+        print_config.set_key_value( "outer_wall_jerk", new ConfigOptionFloatsNullable{jerk});
+        print_config.set_key_value( "inner_wall_jerk", new ConfigOptionFloatsNullable{jerk});
+        print_config.set_key_value( "top_surface_jerk", new ConfigOptionFloatsNullable{jerk});
+        print_config.set_key_value( "infill_jerk", new ConfigOptionFloatsNullable{jerk});
+        print_config.set_key_value( "travel_jerk", new ConfigOptionFloatsNullable{jerk});
     }
 
     if (has_junction_deviation(printer_config)){
-        print_config.set_key_value("default_junction_deviation", new ConfigOptionFloat(0));
+        print_config.set_key_value("default_junction_deviation", new ConfigOptionFloatsNullable{0});
     }
 
-    for (const auto& opt : SuggestedConfigCalibPAPattern().float_pairs) {
+    for (const auto& opt : SuggestedConfigCalibPAPattern().floats_pairs) {
         print_config.set_key_value(
             opt.first,
-            new ConfigOptionFloat(opt.second)
+            new ConfigOptionFloatsNullable(opt.second)
         );
     }
 
@@ -114,7 +114,7 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
             m_presets.full_config(),
             print_config.get_abs_value("line_width", nozzle_diameter),
             print_config.get_abs_value("layer_height"), 0, 0);
-        print_config.set_key_value("outer_wall_speed", new ConfigOptionFloat(speed));
+        print_config.set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable{speed});
 
         speeds.assign({speed});
         const auto msg{std::string("INFO:") + "\n" +
@@ -123,7 +123,7 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
     } else if (speeds.size() == 1) {
         // If we have single value provided, set speed using global configuration.
         // per-object config is not set in this case
-        print_config.set_key_value("outer_wall_speed", new ConfigOptionFloat(speeds.front()));
+        print_config.set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable{speeds.front()});
     }
 
 
@@ -192,9 +192,9 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
 
         auto &obj_config = obj->config;
         if (speeds.size() > 1)
-            obj_config.set_key_value("outer_wall_speed", new ConfigOptionFloat(tspd));
+            obj_config.set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable{tspd});
         if (accels.size() > 1)
-            obj_config.set_key_value("outer_wall_acceleration", new ConfigOptionFloat(tacc));
+            obj_config.set_key_value("outer_wall_acceleration", new ConfigOptionFloatsNullable{tacc});
 
         auto cur_plate = get_partplate_list().get_plate(plate_idx);
         if (!cur_plate) {
@@ -293,8 +293,8 @@ void Plater::_calib_pa_tower(const Calib_Params& params) {
     auto wall_speed = CalibPressureAdvance::find_optimal_PA_speed(
         full_config, full_config.get_abs_value("line_width", nozzle_diameter),
         full_config.get_abs_value("layer_height"), 0, 0);
-    obj_cfg.set_key_value("outer_wall_speed", new ConfigOptionFloat(wall_speed));
-    obj_cfg.set_key_value("inner_wall_speed", new ConfigOptionFloat(wall_speed));
+    obj_cfg.set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable{wall_speed});
+    obj_cfg.set_key_value("inner_wall_speed", new ConfigOptionFloatsNullable{wall_speed});
     obj_cfg.set_key_value("seam_position", new ConfigOptionEnum<SeamPosition>(spRear));
     obj_cfg.set_key_value("wall_loops", new ConfigOptionInt(2));
     obj_cfg.set_key_value("top_shell_layers", new ConfigOptionInt(0));
@@ -358,8 +358,48 @@ void Plater::adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool l
                            (infill_flow.mm3_per_mm() * (cur_flowrate + (pass == 2 ? 0.035 : 0.05)) / cur_flowrate);
     else
         max_infill_speed = filament_max_volumetric_speed / (infill_flow.mm3_per_mm() * (pass == 1 ? 1.2 : 1));
-    double internal_solid_speed = std::floor(std::min(print_config->opt_float("internal_solid_infill_speed"), max_infill_speed));
-    double top_surface_speed = std::floor(std::min(print_config->opt_float("top_surface_speed"), max_infill_speed));
+    const auto process_config = m_presets.full_config(false);
+    const auto read_infill_speed = [&](const char* key) {
+        const auto* speeds = dynamic_cast<const ConfigOptionVector<double>*>(print_config->option(key));
+        if (!speeds || speeds->type() != coFloats || speeds->empty())
+            throw std::invalid_argument(std::string("Flow calibration requires a process speed for ") + key);
+
+        const auto nozzle = m_flow_target.logical_extruder;
+        std::size_t column = nozzle;
+        if (speeds->size() > 1) {
+            // Process columns use logical nozzle IDs. The physical tool mapping is for machine commands.
+            const auto* types = process_config.option<ConfigOptionEnumsGeneric>("extruder_type");
+            const auto* volumes = process_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+            if (!types || types->empty() || !volumes || volumes->empty())
+                throw std::invalid_argument("Flow calibration cannot resolve the selected nozzle variant");
+            const auto type = ExtruderType(types->get_at(nozzle));
+            auto volume = NozzleVolumeType(volumes->get_at(nozzle));
+            const auto* material_volumes = process_config.option<ConfigOptionInts>("filament_volume_map");
+            const auto* filaments = process_config.option<ConfigOptionInts>("filament_map");
+            const auto nozzle_count = int(nozzle_diameter_config->size());
+            std::vector<std::vector<NozzleVolumeType>> nozzle_volumes;
+            if ((volume == nvtHybrid || process_config.get_extruder_nozzle_volume_count(nozzle_count, nozzle_volumes) > nozzle_count) &&
+                material_volumes && filaments && material_volumes->size() == filaments->size() && m_flow_target.slot < material_volumes->size())
+                volume = NozzleVolumeType(material_volumes->values[m_flow_target.slot]);
+            int index = process_config.get_index_for_extruder(int(nozzle + 1), "print_extruder_id", type, volume, "print_extruder_variant");
+            if (index < 0) {
+                const auto* variants = process_config.option<ConfigOptionStrings>("print_extruder_variant");
+                const auto* ids = process_config.option<ConfigOptionInts>("print_extruder_id");
+                if (variants && ids && !ids->empty() && variants->size() == ids->size())
+                    index = find_variant_index(get_extruder_variant_string(type, volume), int(nozzle + 1), variants->values, ids->values);
+            }
+            if (index < 0 || std::size_t(index) >= speeds->size())
+                throw std::invalid_argument(std::string("Flow calibration has no selected nozzle speed for ") + key);
+            column = std::size_t(index);
+        }
+        // The native accessor broadcasts a legacy single value to every nozzle.
+        const double speed = speeds->get_at(column);
+        if (!std::isfinite(speed))
+            throw std::invalid_argument(std::string("Flow calibration has an unset or invalid process speed for ") + key);
+        return speed;
+    };
+    double internal_solid_speed = std::floor(std::min(read_infill_speed("internal_solid_infill_speed"), max_infill_speed));
+    double top_surface_speed = std::floor(std::min(read_infill_speed("top_surface_speed"), max_infill_speed));
 
     // adjust parameters
     for (auto _obj : objects) {
@@ -382,13 +422,13 @@ void Plater::adjust_settings_for_flowrate_calib(ModelObjectPtrs& objects, bool l
         _obj->config.set_key_value("internal_solid_infill_line_width", new ConfigOptionFloatOrPercent(nozzle_diameter * 1.2f, false));
         // ORCA: use the pattern parameter
         _obj->config.set_key_value("top_surface_pattern", new ConfigOptionEnum<InfillPattern>(pattern));
-        _obj->config.set_key_value("top_solid_infill_flow_ratio", new ConfigOptionFloat(1.0f));
+        _obj->config.set_key_value("top_solid_infill_flow_ratio", new ConfigOptionFloatsNullable{1.0f});
         _obj->config.set_key_value("infill_direction", new ConfigOptionFloat(45));
         _obj->config.set_key_value("solid_infill_direction", new ConfigOptionFloat(135));
         _obj->config.set_key_value("align_infill_direction_to_model", new ConfigOptionBool(true));
         _obj->config.set_key_value("ironing_type", new ConfigOptionEnum<IroningType>(IroningType::NoIroning));
-        _obj->config.set_key_value("internal_solid_infill_speed", new ConfigOptionFloat(internal_solid_speed));
-        _obj->config.set_key_value("top_surface_speed", new ConfigOptionFloat(top_surface_speed));
+        _obj->config.set_key_value("internal_solid_infill_speed", new ConfigOptionFloatsNullable{internal_solid_speed});
+        _obj->config.set_key_value("top_surface_speed", new ConfigOptionFloatsNullable{top_surface_speed});
         _obj->config.set_key_value("seam_slope_type", new ConfigOptionEnum<SeamScarfType>(SeamScarfType::None));
         _obj->config.set_key_value("gap_fill_target", new ConfigOptionEnum<GapFillTarget>(GapFillTarget::gftNowhere));
         print_config->set_key_value("max_volumetric_extrusion_rate_slope", new ConfigOptionFloat(0));
@@ -704,12 +744,12 @@ void Plater::calib_input_shaping_freq(const Calib_Params& params)
 
     if (has_junction_deviation(printer_config)) {
         printer_config->set_key_value("machine_max_junction_deviation", new ConfigOptionFloats {(std::max(printer_config->option<ConfigOptionFloats>("machine_max_junction_deviation")->values.front(), 0.25))});
-        print_config->set_key_value("default_junction_deviation", new ConfigOptionFloat(0));
+        print_config->set_key_value("default_junction_deviation", new ConfigOptionFloatsNullable{0});
     } else {
         const double jerk_value = (gcode_flavor_option && gcode_flavor_option->value == GCodeFlavor::gcfKlipper) ? 5.0 : 10.0;
         printer_config->set_key_value("machine_max_jerk_x", new ConfigOptionFloats{std::max(printer_config->option<ConfigOptionFloats>("machine_max_jerk_x")->values.front(), jerk_value)});
         printer_config->set_key_value("machine_max_jerk_y", new ConfigOptionFloats{std::max(printer_config->option<ConfigOptionFloats>("machine_max_jerk_y")->values.front(), jerk_value)});
-        print_config->set_key_value("default_jerk", new ConfigOptionFloat(0));
+        print_config->set_key_value("default_jerk", new ConfigOptionFloatsNullable{0});
     }
 
     if (!filament_config->option<ConfigOptionBools>("enable_pressure_advance")->get_at(0)) {
@@ -734,9 +774,9 @@ void Plater::calib_input_shaping_freq(const Calib_Params& params)
     print_config->set_key_value("spiral_mode", new ConfigOptionBool(true));
     print_config->set_key_value("spiral_mode_smooth", new ConfigOptionBool(false));
     print_config->set_key_value("bottom_surface_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
-    print_config->set_key_value("outer_wall_speed", new ConfigOptionFloat(200));
-    print_config->set_key_value("default_acceleration", new ConfigOptionFloat(20000));
-    print_config->set_key_value("outer_wall_acceleration", new ConfigOptionFloat(20000));
+    print_config->set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable{200});
+    print_config->set_key_value("default_acceleration", new ConfigOptionFloatsNullable{20000});
+    print_config->set_key_value("outer_wall_acceleration", new ConfigOptionFloatsNullable{20000});
     print_config->set_key_value("precise_z_height", new ConfigOptionBool(false));
     model().objects[0]->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
     model().objects[0]->config.set_key_value("brim_width", new ConfigOptionFloat(3.0));
@@ -760,12 +800,12 @@ void Plater::calib_input_shaping_damp(const Calib_Params& params)
 
     if (has_junction_deviation(printer_config)) {
         printer_config->set_key_value("machine_max_junction_deviation", new ConfigOptionFloats {(std::max(printer_config->option<ConfigOptionFloats>("machine_max_junction_deviation")->values.front(), 0.25))});
-        print_config->set_key_value("default_junction_deviation", new ConfigOptionFloat(0));
+        print_config->set_key_value("default_junction_deviation", new ConfigOptionFloatsNullable{0});
     } else {
         const double jerk_value = (gcode_flavor_option && gcode_flavor_option->value == GCodeFlavor::gcfKlipper) ? 5.0 : 10.0;
         printer_config->set_key_value("machine_max_jerk_x", new ConfigOptionFloats{std::max(printer_config->option<ConfigOptionFloats>("machine_max_jerk_x")->values.front(), jerk_value)});
         printer_config->set_key_value("machine_max_jerk_y", new ConfigOptionFloats{std::max(printer_config->option<ConfigOptionFloats>("machine_max_jerk_y")->values.front(), jerk_value)});
-        print_config->set_key_value("default_jerk", new ConfigOptionFloat(0));
+        print_config->set_key_value("default_jerk", new ConfigOptionFloatsNullable{0});
     }
 
     if (!filament_config->option<ConfigOptionBools>("enable_pressure_advance")->get_at(0)) {
@@ -789,9 +829,9 @@ void Plater::calib_input_shaping_damp(const Calib_Params& params)
     print_config->set_key_value("spiral_mode", new ConfigOptionBool(true));
     print_config->set_key_value("spiral_mode_smooth", new ConfigOptionBool(false));
     print_config->set_key_value("bottom_surface_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
-    print_config->set_key_value("outer_wall_speed", new ConfigOptionFloat(200));
-    print_config->set_key_value("default_acceleration", new ConfigOptionFloat(20000));
-    print_config->set_key_value("outer_wall_acceleration", new ConfigOptionFloat(20000));
+    print_config->set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable{200});
+    print_config->set_key_value("default_acceleration", new ConfigOptionFloatsNullable{20000});
+    print_config->set_key_value("outer_wall_acceleration", new ConfigOptionFloatsNullable{20000});
     print_config->set_key_value("precise_z_height", new ConfigOptionBool(false));
     model().objects[0]->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
     model().objects[0]->config.set_key_value("brim_width", new ConfigOptionFloat(3.0));
@@ -817,11 +857,11 @@ void Plater::Calib_Cornering(const Calib_Params& params)
 
     if (has_junction_deviation(printer_config)) {
         printer_config->set_key_value("machine_max_junction_deviation", new ConfigOptionFloats{params.end});
-        print_config->set_key_value("default_junction_deviation", new ConfigOptionFloat(0.0));
+        print_config->set_key_value("default_junction_deviation", new ConfigOptionFloatsNullable{0.0});
     } else {
         printer_config->set_key_value("machine_max_jerk_x", new ConfigOptionFloats{params.end});
         printer_config->set_key_value("machine_max_jerk_y", new ConfigOptionFloats{params.end});
-        print_config->set_key_value("default_jerk", new ConfigOptionFloat(0));
+        print_config->set_key_value("default_jerk", new ConfigOptionFloatsNullable{0});
     }
 
     if (!filament_config->option<ConfigOptionBools>("enable_pressure_advance")->get_at(0)) {
@@ -847,9 +887,9 @@ void Plater::Calib_Cornering(const Calib_Params& params)
     print_config->set_key_value("spiral_mode", new ConfigOptionBool(true));
     print_config->set_key_value("spiral_mode_smooth", new ConfigOptionBool(false));
     print_config->set_key_value("bottom_surface_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
-    print_config->set_key_value("outer_wall_speed", new ConfigOptionFloat(200));
-    print_config->set_key_value("default_acceleration", new ConfigOptionFloat(2000));
-    print_config->set_key_value("outer_wall_acceleration", new ConfigOptionFloat(2000));
+    print_config->set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable{200});
+    print_config->set_key_value("default_acceleration", new ConfigOptionFloatsNullable{2000});
+    print_config->set_key_value("outer_wall_acceleration", new ConfigOptionFloatsNullable{2000});
     print_config->set_key_value("precise_z_height", new ConfigOptionBool(false));
     model().objects[0]->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
     model().objects[0]->config.set_key_value("brim_width", new ConfigOptionFloat(3.0));

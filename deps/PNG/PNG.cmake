@@ -8,29 +8,27 @@ cmake_minimum_required(VERSION 3.16)
 # ----------------------------------------------------------------------------
 
 if(NOT DEFINED PNG_VERSION)
-    set(PNG_VERSION "1.6.35" CACHE STRING "libpng version to build")
+    set(PNG_VERSION "1.6.59" CACHE STRING "libpng version to build")
 endif()
 
-set(PNG_URL      "https://github.com/glennrp/libpng/archive/refs/tags/v${PNG_VERSION}.zip")
-set(PNG_URL_HASH "SHA256=3d22d46c566b1761a0e15ea397589b3a5f36ac09b7c785382e6470156c04247f")
-
-# libpng 1.6.35 on Apple needs local patches; no patch is required on Windows
-# or Linux. The two patch sets mirror the old deps/CMakeLists.txt logic.
-set(PNG_PATCHES "")
-set(_png_is_cross_compile FALSE)
-if(APPLE)
-    if(CMAKE_OSX_ARCHITECTURES)
-        list(FIND CMAKE_OSX_ARCHITECTURES "${CMAKE_SYSTEM_PROCESSOR}" _arch_idx)
-        if(_arch_idx LESS 0)
-            set(_png_is_cross_compile TRUE)
-        endif()
-    endif()
-    if(_png_is_cross_compile)
-        list(APPEND PNG_PATCHES "${CMAKE_CURRENT_LIST_DIR}/macos-arm64.patch")
+if(NOT DEFINED PNG_URL)
+    set(PNG_URL "https://github.com/glennrp/libpng/archive/refs/tags/v${PNG_VERSION}.zip")
+endif()
+if(NOT DEFINED PNG_URL_HASH)
+    if(PNG_VERSION STREQUAL "1.6.59")
+        set(PNG_URL_HASH "SHA256=6fd97a1e5e2ac55cec0a538a9800a351eb3844086736291844ebd12db72ba433")
+    elseif(PNG_VERSION STREQUAL "1.6.35")
+        set(PNG_URL_HASH "SHA256=3d22d46c566b1761a0e15ea397589b3a5f36ac09b7c785382e6470156c04247f")
     else()
-        list(APPEND PNG_PATCHES "${CMAKE_CURRENT_LIST_DIR}/PNG.patch")
+        message(FATAL_ERROR "Set PNG_URL_HASH to the original SHA256 when overriding PNG_VERSION")
     endif()
-    list(APPEND PNG_PATCHES "${CMAKE_CURRENT_LIST_DIR}/0002-clang19-macos.patch")
+endif()
+
+# v1.6.59 needs none of the old 1.6.35 Apple patches. An explicitly selected
+# alternate source may supply its own patches; never apply the removed legacy
+# patches to the new release.
+if(NOT DEFINED PNG_PATCHES)
+    set(PNG_PATCHES "")
 endif()
 
 if(NOT DEFINED ENV{CMAKE_FETCH_CACHE})
@@ -48,7 +46,11 @@ if(NOT ZLIB_AVAILABLE OR NOT ZLIB_ROOT)
 endif()
 
 file(TO_CMAKE_PATH "$ENV{CMAKE_FETCH_CACHE}" FETCH_CACHE_DIR)
-set(PNG_CACHE_DIR "${FETCH_CACHE_DIR}/png-v${PNG_VERSION}")
+# A per-package override isolates PNG without redirecting the other caches.
+if(NOT DEFINED PNG_CACHE_DIR OR PNG_CACHE_DIR STREQUAL "")
+    set(PNG_CACHE_DIR "${FETCH_CACHE_DIR}/png-v${PNG_VERSION}")
+endif()
+file(TO_CMAKE_PATH "${PNG_CACHE_DIR}" PNG_CACHE_DIR)
 
 if(DEFINED PNG_BUILD_TYPE)
     set(PNG_ACTUAL_BUILD_TYPE "${PNG_BUILD_TYPE}")
@@ -86,9 +88,15 @@ set(HAS_BUILD   FALSE)
 set(HAS_SOURCE  FALSE)
 set(HAS_ZIP     FALSE)
 
-# libpng 1.6.35 installs a CMake config file in lib/libpng/ (or share/) but
+# libpng installs a CMake config file in lib/libpng/ (or share/) but
 # the header marker is always present and platform-independent.
 if(EXISTS "${PNG_INSTALL_DIR}/include/png.h")
+    file(STRINGS "${PNG_INSTALL_DIR}/include/png.h" _png_version_line
+        REGEX "^#define PNG_LIBPNG_VER_STRING ")
+    string(REGEX MATCH "\"([^\"]+)\"" _png_version_match "${_png_version_line}")
+    if(NOT CMAKE_MATCH_1 STREQUAL PNG_VERSION)
+        message(FATAL_ERROR "PNG cache version does not match ${PNG_VERSION}: ${PNG_INSTALL_DIR}")
+    endif()
     set(HAS_INSTALL TRUE)
     message(STATUS "✅ 发现安装目录: ${PNG_INSTALL_DIR}")
 endif()
@@ -104,6 +112,11 @@ if(EXISTS "${PNG_SOURCE_DIR}/CMakeLists.txt")
 endif()
 
 if(EXISTS "${PNG_ZIP_FILE}")
+    string(REGEX REPLACE "^SHA256=" "" _png_expected_hash "${PNG_URL_HASH}")
+    file(SHA256 "${PNG_ZIP_FILE}" _png_archive_hash)
+    if(NOT _png_archive_hash STREQUAL _png_expected_hash)
+        message(FATAL_ERROR "PNG archive SHA256 mismatch: ${PNG_ZIP_FILE}")
+    endif()
     set(HAS_ZIP TRUE)
     message(STATUS "📦 发现压缩包: ${PNG_ZIP_FILE}")
 endif()
@@ -188,6 +201,9 @@ elseif(PNG_STATUS STREQUAL "SOURCE_ONLY")
         if(CMAKE_GENERATOR_PLATFORM)
             set(PNG_GENERATOR_PLATFORM "${CMAKE_GENERATOR_PLATFORM}")
         endif()
+    elseif(CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_MAKE_PROGRAM)
+        set(PNG_GENERATOR "Ninja")
+        set(PNG_MAKE_PROGRAM "${CMAKE_MAKE_PROGRAM}")
     else()
         find_program(NINJA_EXECUTABLE ninja)
         if(NINJA_EXECUTABLE)
@@ -219,10 +235,9 @@ elseif(PNG_STATUS STREQUAL "SOURCE_ONLY")
         endif()
     endif()
 
-    # Apple-only: disable NEON extension.
     set(PNG_EXTRA_ARGS "")
-    if(APPLE)
-        list(APPEND PNG_EXTRA_ARGS -DPNG_ARM_NEON=off)
+    if(DEFINED PNG_ARM_NEON)
+        list(APPEND PNG_EXTRA_ARGS -DPNG_ARM_NEON=${PNG_ARM_NEON})
     endif()
 
     # CMAKE_PREFIX_PATH must be passed with escaped semicolons so the nested
@@ -244,6 +259,7 @@ elseif(PNG_STATUS STREQUAL "SOURCE_ONLY")
             -DCMAKE_PREFIX_PATH=${_prefix_path_escaped}
             -DZLIB_ROOT=${ZLIB_ROOT}
             -DPNG_SHARED=OFF
+            -DPNG_FRAMEWORK=OFF
             -DPNG_STATIC=ON
             -DPNG_PREFIX=prusaslicer_
             -DPNG_TESTS=OFF

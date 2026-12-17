@@ -1,4 +1,5 @@
 #include "PreparedFiberPath.hpp"
+#include "../clipper.hpp"
 #include "../ClipperUtils.hpp"
 #include "../GCodeWriter.hpp"
 #include "../PrintBase.hpp"
@@ -68,7 +69,7 @@ bool tool_area_contains_segment(const Point& from, const Point& to, const ExPoly
     if (from == to)
         return std::any_of(area.begin(), area.end(), [&](const ExPolygon& region) { return region.contains(from); });
     return line_inside_boundary_disjoint_box(from, to, area) ||
-           total_length(diff_pl(Polylines{Polyline(Points{from, to})}, area)) <= scale_(0.00001);
+           clipper6_outside_length(Polyline(Points{from, to}), area) <= scale_(0.00001);
 }
 
 void FiberMachineMotionLimits::validate_move(const Vec3d& from, const Vec3d& to) const
@@ -498,7 +499,7 @@ static FrozenFiberExecution compile_fiber_execution_impl(const FiberPathDraft& p
     result.prefeed_F=prepared.start_procedure.prefeed_speed_mm_s*tool.e_units_per_mm*60;
     if(!std::isfinite(ideal_e) || !std::isfinite(result.prefeed_F) || result.prefeed_F>=100000 ||
         (ideal_e>0 && ideal_e<0.00001))throw FiberExecutionError("Fiber prefeed conversion overflow",FiberExecutionFailure::Feed);
-    result.prefeed_dE=GCodeFormatter::quantize_e(ideal_e);
+    result.prefeed_dE=GCodeFormatter::quantize_e(ideal_e, false);
     double emitted_e=result.prefeed_dE,station=0;
     bool has_powered_e=false;
     const auto check_limit=[](double value,const ConfigOptionFloats& option,const char* name) {
@@ -633,7 +634,7 @@ static FrozenFiberExecution compile_fiber_execution_impl(const FiberPathDraft& p
                     if(source.actively_feeds_fiber()) {
                         ideal_e+=length*source.edges[edge].feed_mm_per_xy_mm*tool.e_units_per_mm;
                         if(!std::isfinite(ideal_e))throw FiberExecutionError("Fiber E conversion overflow",FiberExecutionFailure::Feed);
-                        const double next=GCodeFormatter::quantize_e(ideal_e);command.dE=next-emitted_e;
+                        const double next=GCodeFormatter::quantize_e(ideal_e, false);command.dE=next-emitted_e;
                         if(!std::isfinite(next) || !std::isfinite(command.dE) || command.dE<0)
                             throw FiberExecutionError("Quantized fiber E command is not representable",FiberExecutionFailure::Feed);
                         has_powered_e |= command.dE>0;

@@ -2,6 +2,7 @@
 // Reports and G-code remain in the build tree.
 #include <libslicer/Library.hpp>
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/clipper.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -383,7 +384,7 @@ Slic3r::ExPolygons reference_offset(const Slic3r::ExPolygons& source,double delt
     for(const auto& polygon:Slic3r::to_polygons(source))
         operation.AddPath(polygon.points,Slic3r::ClipperLib::jtRound,Slic3r::ClipperLib::etClosedPolygon);
     Slic3r::ClipperLib::Paths paths;operation.Execute(paths,scale_(delta));
-    return Slic3r::ClipperPaths_to_Slic3rExPolygons(paths,true);
+    return Slic3r::clipper6_union_to_expolygons(paths);
 }
 Slic3r::ExPolygons reference_sweep(const Path& path,double radius)
 {
@@ -393,7 +394,7 @@ Slic3r::ExPolygons reference_sweep(const Path& path,double radius)
     Slic3r::ClipperLib::ClipperOffset operation;operation.ArcTolerance=12.5;operation.ShortestEdgeLength=0;
     operation.AddPath(line.points,Slic3r::ClipperLib::jtRound,closed?Slic3r::ClipperLib::etClosedLine:Slic3r::ClipperLib::etOpenButt);
     Slic3r::ClipperLib::Paths paths;operation.Execute(paths,scale_(radius));
-    return Slic3r::ClipperPaths_to_Slic3rExPolygons(paths,true);
+    return Slic3r::clipper6_union_to_expolygons(paths);
 }
 // Frozen operation budget, before observing results: two 0.002 mm path
 // normalizations; two XY G-code roundings; one float source/rejected conversion
@@ -468,7 +469,7 @@ bool matches_boundary_arc(const Path& run,const Slic3r::Polygons& rings,double t
             Slic3r::ClipperLib::Paths disk;corner.Execute(disk,scale_(radius));
             band.insert(band.end(),std::make_move_iterator(disk.begin()),std::make_move_iterator(disk.end()));
         }
-        return Slic3r::diff_pl(Slic3r::Polylines{integer_path(subject)},Slic3r::ClipperPaths_to_Slic3rExPolygons(band,true)).empty();
+        return Slic3r::diff_pl(Slic3r::Polylines{integer_path(subject)},Slic3r::clipper6_union_to_expolygons(band)).empty();
     };
     for(const auto& a:starts)for(const auto& b:ends)if(a.ring==b.ring)for(int direction:{1,-1}) {
         const auto& ring=rings[a.ring].points;
@@ -1376,7 +1377,7 @@ RingSlice ring_slice(libslicer::Library& library,const fixture_fs::path& model,
     const auto* printer_model=config.option<Slic3r::ConfigOptionString>("printer_model");
     print.is_BBL_printer()=printer_model && printer_model->value.rfind("Bambu Lab",0)==0;
     print.apply(plate,config);
-    Slic3r::StringObjectException warning;const auto error=print.validate(&warning);
+    std::vector<Slic3r::StringObjectException> warnings;const auto error=print.validate(&warnings);
     require(error.string.empty(),error.string);
     const auto started=std::chrono::steady_clock::now();print.process();
     const double process_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
@@ -1899,7 +1900,7 @@ int snapshot_benchmark(const fixture_fs::path& model,const fixture_fs::path& sna
             plate.center_instances_around_point(Slic3r::BoundingBoxf(area).center());
         Slic3r::Print print;print.set_plate_origin(Slic3r::Vec3d::Zero());
         print.is_BBL_printer()=config.opt_string("printer_model").rfind("Bambu Lab",0)==0;
-        print.apply(plate,config);Slic3r::StringObjectException warning;const auto error=print.validate(&warning);
+        print.apply(plate,config);std::vector<Slic3r::StringObjectException> warnings;const auto error=print.validate(&warnings);
         require(error.string.empty(),error.string);
         bool captured=false;
         const auto capture_stage=[&](const char* phase) {
@@ -2152,6 +2153,7 @@ int run_acceptance(int argc,char** argv)
         require(fingerprint(model)==rule.at("model_fnv1a64").get<std::string>(),"Model fingerprint does not match the fixed fixture");
         const fixture_fs::path config_file=assets/rule.at("config").get<std::string>();
         Json config=read_json(config_file);
+        require(config.at("schema_version")==2,"Unsupported pinned 4xiao configuration version");
         if (closed_outer_regression) {
             config["settings"]["fiber_contour_boundary_clearance"]="0.05";
             config["settings"]["fiber_contour_include_holes"]="0";

@@ -51,4 +51,7 @@ target_link_libraries(libslicer_api PRIVATE libslic3r)
 if(APPLE)
     target_link_options(libslicer_api PRIVATE
         "LINKER:-exported_symbol,__Z*9libslicer*")
+    if(LIBSLICER_INSTALL_MACOS_OCCT_RUNTIME)
+        target_link_options(libslicer_api PRIVATE "LINKER:-headerpad_max_install_names")
+    endif()
 endif()
