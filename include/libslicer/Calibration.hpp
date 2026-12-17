@@ -25,7 +25,8 @@ enum class CalibMode : int {
     Calib_Fiber_Landing = 14,
     Calib_Fiber_Temperature = 15,
     Calib_Fiber_Turn_Radius = 16,
-    Calib_Fiber_Turn_Flow = 17
+    Calib_Fiber_Turn_Flow = 17,
+    Calib_Fiber_Closed_Loop = 18
 };
 
 enum class FiberLandingParameter { Height, Length, Speed, ExtraPrefeed };
@@ -71,7 +72,7 @@ inline bool is_fiber_turn_calibration(CalibMode mode) noexcept
 inline bool is_fiber_calibration(CalibMode mode) noexcept
 {
     return mode == CalibMode::Calib_Fiber_Landing || mode == CalibMode::Calib_Fiber_Temperature ||
-           is_fiber_turn_calibration(mode);
+           is_fiber_turn_calibration(mode) || mode == CalibMode::Calib_Fiber_Closed_Loop;
 }
 
 // Values passed by the original calib_dlg.cpp to Plater. Units and sampling
@@ -112,6 +113,7 @@ struct CalibrationParameters
     bool can_refine{false};
     std::size_t fiber_sample_count{0};
     std::optional<std::size_t> fiber_base_filament_slot;
+    std::optional<std::size_t> fiber_filament_slot;
 };
 struct CalibrationValidationResult
 {

@@ -15,6 +15,7 @@ struct FiberCalibrationPlan {
         double height_mm, length_mm, speed_mm_s, extra_prefeed_mm;
         int temperature_c{0};
         std::optional<Turn> turn;
+        std::optional<double> loop_radius_mm; // start_mm is the seam for a loop.
     };
     struct TemperatureControl {
         unsigned physical_tool;
@@ -26,5 +27,6 @@ struct FiberCalibrationPlan {
     double base_top_mm{0}, layer_height_mm{0};
     std::vector<Trial> trials;
     std::optional<TemperatureControl> temperature;
+    bool closed_loop{false};
 };
 }
