@@ -213,10 +213,8 @@ resource root explicitly, as in the example. `find_package` also exposes
   not additional whole-file acceptance gates. Invalid values remain diagnosed;
   `slice` validates them before native layer generation.
 - The producer/version tree is pinned to GUI commit
-  `3c8c667dbd402eb52e24fcc69aea3a1b5c5c72a1`. The original fragment and
-  `check_project_import_source.py` check only explicit GUI substitutions in
-  that tree. Native model comparisons and review additionally cover the other
-  stages; this is not a claim of a complete original-GUI runtime A/B.
+  `3c8c667dbd402eb52e24fcc69aea3a1b5c5c72a1`. The original fragment documents
+  the GUI substitutions. Native model comparisons cover project import behavior.
 - `ProjectReadResult::replace_document` follows the entry independently of
   `load_config`: opening a project may fall back to geometry and still replace
   the previous document. Geometry import may produce `configuration_changed`
@@ -316,10 +314,6 @@ ctest --test-dir build-libslicer/release/arm64 -L '^libslicer_api$' --output-on-
 ctest --test-dir build-libslicer/release/arm64 -L '^ContinuousFiber$' --output-on-failure
 ```
 
-Python's standard-library entry-comparison tests are registered when Python is
-found. Independent resin geometry checks additionally require Python with
-Shapely 2 or newer, selected with
-`-DFIBER_GEOMETRY_PYTHON=/absolute/path/to/python`.
 See the [continuous-fiber model notes](models/continuous_fiber/README.md) and
 [bracket fixture notes](tests/data/continuous_fiber/bracket1/README.md) for shared
 regression inputs.
@@ -662,7 +656,7 @@ libslicer::SliceResult sliceCalibration(
 
 ### 验证入口
 
-`orca_plater_tests` 链接正式 SDK，检查有效配置、实例矩阵、网格、校准扫描指令及预览。`orca_plater_reference_tests` 另外逐条比较完整可执行 G-code；`OrcaPlaterSource` 检查原始副本、底层算法及 GUI 访问替换白名单。
+`orca_plater_tests` 链接正式 SDK，检查有效配置、实例矩阵、网格、校准扫描指令及预览。`orca_plater_reference_tests` 另外逐条比较完整可执行 G-code。
 
 严格对照使用独立的测试动态库，与正式 SDK 链接完全相同的 `libslicer_api_objects`，仅额外提供测试内的单线程作用域。参考程序与该测试库分别进入各自的 TBB `global_control(1)` 和 `task_arena(1)`。正式 SDK 不包含此测试入口，也不改变生产并发策略或公共 ABI。原始三角面切片会在并行循环中加锁追加交线，交线到达顺序可能改变岛顺序；仅约束参考程序不能保证另一份私有 TBB 的输出逐条一致。正式 SDK 的测试允许这种路径顺序变化，完整指令比较仍由双侧受控的参考测试保留。
 
@@ -684,7 +678,7 @@ orca_plater_tests "[orca_plater]~[slice]"            # 独立验证参数与场�
 
 ### 实现来源与精简边界
 
-原始 GUI 参考版本固定为 `71c30dd1feb73efa40d824ee1e4be05fce7b0827`。`src/libslicer_api/orca/PlaterCalibration.original.inc` 保存原始校准函数，不参与编译；实际编译的 `PlaterCalibration.inc` 仅移除界面展示调用，并把预设、Print 和场景访问替换为 Plater 成员访问。`tests/libslicer_api/check_plater_source.py` 逐项检查 GUI 替换白名单，原生 `calib.cpp / calib.hpp` 保持原始校验值。
+原始 GUI 参考版本固定为 `71c30dd1feb73efa40d824ee1e4be05fce7b0827`。`src/libslicer_api/orca/PlaterCalibration.original.inc` 保存原始校准函数，不参与编译；实际编译的 `PlaterCalibration.inc` 仅移除界面展示调用，并把预设、Print 和场景访问替换为 Plater 成员访问。原生 `calib.cpp / calib.hpp` 保留原始校验值。
 
 内部顶层类型由 18 个收敛为 `Plater / Selection / PartPlate / PartPlateList` 四个。模型导入、共同中心缩放、落床、裁剪及分盘保留；空的 App、MainFrame、Tab、Sidebar、Canvas 等 GUI 兼容类型已删除。这些内部类型实现校准子集，不是完整 wxWidgets GUI。公共枚举与 Orca 的 0～12 原值逐项通过编译期断言，SDK 请求、任务和快照没有直接同名的 Orca 类型，保留各自包装名称。
 

@@ -1,6 +1,5 @@
 // Orca Plater calibration methods with GUI access removed.
 // Original reference: PlaterCalibration.original.inc, revision pinned in origin.json.
-// check_plater_source.py verifies every change against a GUI-only allowlist.
 
 void Plater::calib_pa(const Calib_Params& params)
 {
