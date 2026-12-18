@@ -3504,7 +3504,8 @@ size_t Print::fiber_calibration_sample_id(const FiberFragmentId& id) const
 {
     if (!m_fiber_calibration || m_objects.size() != 1 ||
         id.parent.domain.object_id != m_objects.front()->id().id ||
-        id.parent.domain.layer_id != 3 || id.parent.purpose != FiberPathPurpose::Infill ||
+        id.parent.domain.layer_id != 3 ||
+        id.parent.purpose != (m_fiber_calibration->closed_loop ? FiberPathPurpose::Contour : FiberPathPurpose::Infill) ||
         id.parent.path_ordinal >= m_fiber_calibration->trials.size() || id.fragment_ordinal != 0)
         return 0;
     return id.parent.path_ordinal + 1;
@@ -3536,6 +3537,8 @@ void Print::append_fiber_calibration_layer()
     geometry->export_arcs = m_config.enable_arc_fitting && !m_config.spiral_mode;
     geometry->coverage_cache = make_fiber_geometry_coverage_cache();
 
+    const auto purpose = plan.closed_loop ? FiberPathPurpose::Contour : FiberPathPurpose::Infill;
+    const auto role = plan.closed_loop ? erContinuousFiberContour : erContinuousFiberInfill;
     auto paths = std::make_unique<ExtrusionEntityCollection>();
     paths->no_sort = true;
     for (size_t index = 0; index < plan.trials.size(); ++index) {
@@ -3546,13 +3549,36 @@ void Print::append_fiber_calibration_layer()
             print_z + m_config.z_offset.value + trial.height_mm > limits->maximum_z_mm + EPSILON)
             throw SlicingError(name + " exceeds the tool's printable height");
         auto config = resolve_fiber_calibration_config(m_config, region.config(), plan.fiber_slot,
-            plan.layer_height_mm, trial.height_mm, trial.length_mm, trial.speed_mm_s, trial.extra_prefeed_mm);
+            plan.layer_height_mm, trial.height_mm, trial.length_mm, trial.speed_mm_s, trial.extra_prefeed_mm, purpose);
         config.geometry_context = geometry;
-        const auto& flow = config.infill_flow;
-        ExtrusionPath source(erContinuousFiberInfill, flow.mm3_per_mm(), flow.width(), flow.height());
+        const auto& flow = plan.closed_loop ? config.contour_flow : config.infill_flow;
+        ExtrusionPath source(role, flow.mm3_per_mm(), flow.width(), flow.height());
         const Point p0 = Point::new_scale(trial.start_mm) - shift;
+        const FiberFragmentId id{{{object.id().id, 3, 0, 0}, purpose, 0, index}, 0};
         std::vector<ContourArc> arcs;
-        if (trial.turn) {
+        FiberFinishRoute finish;
+        if (trial.loop_radius_mm) {
+            const double radius = *trial.loop_radius_mm;
+            const coord_t r = std::llround(scale_(radius));
+            const Point center = p0 + Point(r, coord_t{0});
+            const std::array<Point, 5> loop{p0, center + Point(coord_t{0}, -r), center + Point(r, coord_t{0}),
+                center + Point(coord_t{0}, r), p0};
+            ExtrusionPath ring(role, flow.mm3_per_mm(), flow.width(), flow.height());
+            for (const Point& point : loop) ring.polyline.points.emplace_back(point);
+            const auto mm = [](const Point& point) { return (point.cast<double>() * SCALING_FACTOR).eval(); };
+            for (size_t i = 1; i < loop.size(); ++i)
+                arcs.push_back({mm(center), mm(loop[i - 1]), mm(loop[i]), radius, PI / 2});
+            continuous_fiber_detail::bind_contour_arcs(ring.polyline, arcs);
+            finish = make_independent_fiber_finish_route(ring, config, id);
+
+            // The shared finalizer consumes this tangent prefix as entry. The
+            // seam is the first point of the separate circular geometry.
+            const coord_t lead = std::llround(scale_(trial.length_mm));
+            config.landing_length_mm = unscale<double>(lead);
+            source.polyline.points.emplace_back(p0.x(), p0.y() + lead, coord_t{0});
+            append(source.polyline.points, ring.polyline.points);
+            continuous_fiber_detail::bind_contour_arcs(source.polyline, arcs);
+        } else if (trial.turn) {
             const auto& turn = *trial.turn;
             config.infill_turn_feed_multiplier = turn.feed_multiplier;
             const Vec2d start = p0.cast<double>() * SCALING_FACTOR;
@@ -3566,13 +3592,15 @@ void Print::append_fiber_calibration_layer()
             const Point p1 = Point::new_scale(trial.end_mm) - shift;
             source.polyline.points = {Point3(p0), Point3(p1)};
         }
-        const FiberFragmentId id{{{object.id().id, 3, 0, 0}, FiberPathPurpose::Infill, 0, index}, 0};
-        const auto finish = make_independent_fiber_finish_route(source, config, id);
+        if (!plan.closed_loop)
+            finish = make_independent_fiber_finish_route(source, config, id);
         auto final = FiberPathFinalizer::finalize(source, base.lslices, config, id, finish, arcs);
         if (!final.prepared)
             throw SlicingError(name + ": " + (final.detail.empty() ? "invalid fiber execution path" : final.detail));
-        auto path = std::make_unique<ExtrusionFiberPath>(source, erContinuousFiberInfill,
-            std::move(final.prepared), FiberPathPurpose::Infill);
+        if (plan.closed_loop && (final.prepared->entry.contact != Point3(p0) ||
+            final.prepared->entry.mode != FiberEntryMode::PathLanding))
+            throw SlicingError(name + ": loop landing does not terminate at the seam");
+        auto path = std::make_unique<ExtrusionFiberPath>(source, role, std::move(final.prepared), purpose);
         paths->entities.push_back(path.get());
         path.release();
     }

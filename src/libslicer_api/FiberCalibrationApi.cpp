@@ -28,6 +28,9 @@ constexpr int minimum_temperature_c = 21;
 constexpr int maximum_temperature_c = 399;
 constexpr double label_height_in_strokes = 7;
 constexpr double minimum_trial_spacing_mm = 2;
+// These radii fit in one A500 column and leave active deposition even
+// with the longer stabilization budget of the 0.15 mm CCF profiles.
+constexpr std::array<const char*, 3> default_loop_range{"15", "9", "3"};
 constexpr std::array<const char*, 2> wall_width_keys{"inner_wall_line_width", "outer_wall_line_width"};
 constexpr std::array<const char*, 4> keys{"height", "length", "speed", "extra"};
 constexpr std::array<const char*, 4> labels{"Fiber landing height", "Fiber landing length", "Fiber landing speed", "Fiber extra prefeed"};
@@ -85,21 +88,35 @@ int read_temperature(const std::string& text)
     return value;
 }
 
-std::size_t temperature_base_slot(const DynamicPrintConfig& config)
+std::size_t calibration_base_slot(const DynamicPrintConfig& config, const char* error = base_slot_error)
 {
     const auto& materials = config.option<ConfigOptionStrings>("filament_process_type")->values;
     const int wall_material = config.opt_int("outer_wall_filament_id");
     if (wall_material > 0) {
         const auto slot = std::size_t(wall_material - 1);
         if (slot < materials.size() && materials[slot] == "thermoplastic") return slot;
-        throw std::invalid_argument(base_slot_error);
+        throw std::invalid_argument(error);
     }
     // The normal default material for an unassigned object is its first slot.
     if (!materials.empty() && materials[0] == "thermoplastic") return 0;
     const auto base = std::find(materials.begin(), materials.end(), "thermoplastic");
     if (base != materials.end() && std::find(std::next(base), materials.end(), "thermoplastic") == materials.end())
         return std::size_t(base - materials.begin());
-    throw std::invalid_argument(base_slot_error);
+    throw std::invalid_argument(error);
+}
+
+std::size_t loop_fiber_slot(const DynamicPrintConfig& config)
+{
+    const auto& materials = config.option<ConfigOptionStrings>("filament_process_type")->values;
+    const int contour = config.opt_int("reinforced_perimeters_filament");
+    if (contour > 0 && std::size_t(contour) <= materials.size() &&
+        materials[contour - 1] == "continuous_fiber")
+        return std::size_t(contour - 1);
+    const auto first = std::find(materials.begin(), materials.end(), "continuous_fiber");
+    if (first != materials.end() &&
+        std::find(std::next(first), materials.end(), "continuous_fiber") == materials.end())
+        return std::size_t(first - materials.begin());
+    throw std::invalid_argument("Bind a continuous fiber material to the contour tool for loop calibration");
 }
 
 std::pair<int, int> default_temperature_range(const DynamicPrintConfig& config, std::size_t material_slot)
@@ -170,6 +187,7 @@ struct Layout {
     std::array<double, wall_width_keys.size()> wall_widths_mm{};
     double label_stroke_mm = 0;
     double finish_reserve_mm = 0;
+    double loop_margin_mm = 0;
 };
 
 struct TurnRange {
@@ -195,6 +213,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
     const auto& turn = input.turn;
     const bool turn_flow = mode == CalibMode::Calib_Fiber_Turn_Flow;
     const bool turn_radius = mode == CalibMode::Calib_Fiber_Turn_Radius;
+    const bool loop = mode == CalibMode::Calib_Fiber_Closed_Loop;
     if (temperature && config.opt_string("printer_model") != "CFSYS Alpha500 Printer")
         throw std::invalid_argument(heater_gate);
     const auto parameter = static_cast<std::size_t>(sweep.parameter);
@@ -219,7 +238,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
     if (temperature) {
         if (fiber_machine_protocol(print) != FiberMachineProtocol::Cfsys || tool.physical_tool_id != 1)
             throw std::invalid_argument(heater_gate);
-        if (input.base_filament_slot != temperature_base_slot(config))
+        if (input.base_filament_slot != calibration_base_slot(config))
             throw std::invalid_argument(base_slot_error);
         if (temperature->start_c < minimum_temperature_c || temperature->start_c > maximum_temperature_c ||
             temperature->end_c < minimum_temperature_c || temperature->end_c > maximum_temperature_c)
@@ -244,7 +263,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
             throw std::invalid_argument("Fiber calibration requires at least two values and a positive step");
         count = (last - first) / step + 1;
     }
-    if (temperature || turn) {
+    if (temperature || turn || loop) {
         for (std::size_t i = 0; i < members.size(); ++i) {
             fixed.*members[i] = config.opt_float(config_keys[i]);
             if (!std::isfinite(fixed.*members[i]) || fixed.*members[i] < 0)
@@ -279,6 +298,98 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
     }
     const double base_line_width = *std::max_element(result.wall_widths_mm.begin(), result.wall_widths_mm.end());
     result.label_stroke_mm = std::max(0.7, 1.75 * base_line_width);
+    if (loop) {
+        PrintRegionConfig region;
+        region.apply(config, true);
+        const auto process = resolve_fiber_calibration_config(print, region,
+            unsigned(input.fiber_filament_slot), h, fixed.height_mm, fixed.length_mm,
+            fixed.speed_mm_s, fixed.extra_prefeed_mm, FiberPathPurpose::Contour);
+        if (fixed.height_mm <= 0 || fixed.length_mm < 0.001 || fixed.speed_mm_s <= 0)
+            throw std::invalid_argument("Loop calibration requires a positive XY landing distance, height and speed");
+        if (process.cut_to_contact_length_mm <= 0)
+            throw std::invalid_argument("Loop calibration requires a positive cutter-to-contact distance");
+
+        const double largest_radius = double(first) / 1000;
+        const double smallest_radius = double(first + (count - 1) * step) / 1000;
+        const double lead = fixed.length_mm;
+        const double margin = std::max({5.0, fiber_width + process.contour_boundary_clearance_mm,
+            4 * result.label_stroke_mm});
+        const double w = result.label_stroke_mm;
+        const double gap = std::max(3.0, 2 * fiber_width);
+        const double label_half_height = 0.5 * (label_height_in_strokes + 1) * w;
+        const double available_y = hi.y() - lo.y() - 2 * (margin + 1);
+        // Reject excessive sample counts before allocating labels or trials.
+        if (count > available_y / (2 * label_half_height + gap) + 1)
+            throw std::invalid_argument("Loop calibration samples do not fit in one column");
+        double label_width_mm = 0;
+        for (int64_t i = 0; i < count; ++i) {
+            auto label = numeric_label(first + i * step);
+            label_width_mm = std::max(label_width_mm, label_width(label, w));
+            result.labels.push_back(std::move(label));
+        }
+        const double label_extension = label_width_mm + 8 * w + margin;
+        const double minimum_radius = std::max(fiber_width / 2,
+            std::max({process.minimum_path_length_mm - lead, process.finish_overlap_length_mm,
+                process.cut_to_contact_length_mm + process.start_stabilization_length_mm +
+                    process.minimum_effective_length_mm + 0.002}) / (2 * PI));
+        // Clearance for the tangent descent is needed only when it sticks out
+        // farther than the circle. Reserve an additional millimeter at the bed.
+        const double maximum_radius = std::min({(hi.x() - lo.x() - label_extension) / 2 - margin - 1,
+            available_y / 2, available_y - lead});
+        if (smallest_radius < minimum_radius || largest_radius > maximum_radius) {
+            std::ostringstream message;
+            message.imbue(std::locale::classic());
+            message << "Loop radius must be between " << std::ceil(minimum_radius * 1000) / 1000
+                    << " and " << std::floor(maximum_radius * 1000) / 1000 << " mm for this configuration";
+            throw std::invalid_argument(message.str());
+        }
+        const double top = initial_h + 2 * h;
+        if (fiber_limits->maximum_z_mm > 0 &&
+            top + h + print.z_offset.value + fixed.height_mm > fiber_limits->maximum_z_mm)
+            throw std::invalid_argument("Fiber calibration height exceeds the fiber tool limits");
+        // Each row includes the true circular footprint, tangent lead and
+        // label height. The common left tangent keeps labels aligned.
+        const auto lower = [&](double radius) { return std::max(radius, label_half_height); };
+        const auto upper = [&](double radius) { return std::max({radius, lead, label_half_height}); };
+        double rows_height = (count - 1) * gap;
+        for (int64_t i = 0; i < count; ++i) {
+            const double radius = double(first + i * step) / 1000;
+            rows_height += lower(radius) + upper(radius);
+        }
+        if (rows_height > available_y)
+            throw std::invalid_argument("Loop calibration samples do not fit in one column");
+        const Vec2d size(2 * (largest_radius + margin) + label_extension, 2 * margin + rows_height);
+        const Vec2d start = (lo + hi - size) / 2;
+        const Vec2d stop = start + size;
+        const Polygon envelope({Point::new_scale(start), Point::new_scale(Vec2d(stop.x(), start.y())),
+            Point::new_scale(stop), Point::new_scale(Vec2d(start.x(), stop.y()))});
+        const auto with_margin = offset_ex(ExPolygons{ExPolygon(envelope)}, scale_(1.0));
+        if (!diff_ex(with_margin, base_limits->tip_xy).empty() || !diff_ex(with_margin, fiber_limits->tip_xy).empty())
+            throw std::invalid_argument("Fiber calibration model does not fit the shared printable area");
+
+        result.plan = std::make_shared<FiberCalibrationPlan>();
+        auto& plan = *result.plan;
+        plan.base_slot = unsigned(input.base_filament_slot);
+        plan.fiber_slot = unsigned(input.fiber_filament_slot);
+        plan.filament_map = print.filament_map.values;
+        plan.layer_height_mm = h;
+        plan.base_top_mm = top;
+        plan.closed_loop = true;
+        double row_bottom = start.y() + margin;
+        for (int64_t i = 0; i < count; ++i) {
+            const double radius = double(first + i * step) / 1000;
+            const Vec2d seam(start.x() + label_extension + margin, row_bottom + lower(radius));
+            plan.trials.push_back({seam, seam, fixed.height_mm, lead, fixed.speed_mm_s,
+                fixed.extra_prefeed_mm, 0, std::nullopt, radius});
+            const ToolpathPoint point{float(seam.x()), float(seam.y()), float(top + h)};
+            result.samples.push_back({std::size_t(i + 1), radius, "mm", fixed, point, point, std::nullopt});
+            row_bottom += lower(radius) + upper(radius) + gap;
+        }
+        result.loop_margin_mm = margin;
+        result.corners = {start + Vec2d(3, 0), Vec2d(stop.x(), start.y()), stop,
+            Vec2d(start.x(), stop.y()), start + Vec2d(0, 3)};
+        return result;
+    }
     double max_radius = 0, min_radius = 0, pitch = 0;
     if (turn) {
         max_radius = turn_flow ? double(grid(turn->radius_mm)) / 1000 : double(first) / 1000;
@@ -431,9 +542,23 @@ TriangleMesh base_mesh(const Layout& layout)
 {
     Polygons strokes;
     const Vec2d& first_start = layout.plan->trials.front().start_mm;
-    const double margin = first_start.y() - layout.corners[0].y();
-    const auto& columns = layout.label_column_offsets_mm;
+    const double margin = layout.plan->closed_loop ? layout.loop_margin_mm :
+        first_start.y() - layout.corners[0].y();
     for (std::size_t i = 0; i < layout.labels.size(); ++i) {
+        if (layout.plan->closed_loop) {
+            // Raised arrow on the recessed label strip, clear of landing,
+            // deposition and loop-overlap motion on the flat platform.
+            const Vec2d tip = layout.plan->trials[i].start_mm - Vec2d(margin / 2 + layout.label_stroke_mm, 0);
+            const double w = layout.label_stroke_mm;
+            Polygon arrow;
+            for (const Vec2d offset : {Vec2d(-5*w, -w/2), Vec2d(-2*w, -w/2), Vec2d(-2*w, -1.5*w),
+                     Vec2d(0, 0), Vec2d(-2*w, 1.5*w), Vec2d(-2*w, w/2), Vec2d(-5*w, w/2)})
+                arrow.points.push_back(Point::new_scale(tip + offset));
+            strokes.push_back(std::move(arrow));
+            append_label(strokes, layout.labels[i], tip - Vec2d(6*w, 0), w);
+            continue;
+        }
+        const auto& columns = layout.label_column_offsets_mm;
         const Vec2d& start = layout.plan->trials[i].start_mm;
         const Vec2d position = start - Vec2d(margin + layout.finish_reserve_mm + columns[i % columns.size()], 0);
         append_label(strokes, layout.labels[i], position, layout.label_stroke_mm);
@@ -527,9 +652,16 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         if (!f.enum_items.empty()) f.value = f.default_value = f.enum_items.front().value;
         f.enabled = f.enum_items.size() > 1;
     };
-    if (!temperature) material_field("base_filament_slot", "Base material", "thermoplastic");
-    material_field("fiber_filament_slot", temperature ? "Fiber calibration material" : "Fiber material", "continuous_fiber");
-    if (temperature) {
+    const bool loop = mode == CalibMode::Calib_Fiber_Closed_Loop;
+    if (!loop) {
+        if (!temperature) material_field("base_filament_slot", "Base material", "thermoplastic");
+        material_field("fiber_filament_slot", temperature ? "Fiber calibration material" : "Fiber material", "continuous_fiber");
+    }
+    if (loop) {
+        add("start", "Start radius", default_loop_range[0], SettingType::Float, "mm");
+        add("end", "End radius", default_loop_range[1], SettingType::Float, "mm");
+        add("step", "Step", default_loop_range[2], SettingType::Float, "mm");
+    } else if (temperature) {
         auto slot_text = form.fields.front().value;
         for (const auto& [key, value] : values)
             if (key == "fiber_filament_slot") slot_text = value;
@@ -543,7 +675,7 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         add("end", "End temperature", high > low ? std::to_string(low) : "", SettingType::Integer, "°C");
         add("step", "Temperature step", std::to_string(high > low ? std::min(5, high - low) : 5),
             SettingType::Integer, "°C");
-        try { form.fiber_base_filament_slot = temperature_base_slot(config); }
+        try { form.fiber_base_filament_slot = calibration_base_slot(config); }
         catch (const std::invalid_argument&) { /* The form validator reports the missing base material. */ }
     } else if (turn) {
         const char* unit = turn_flow ? "%" : "mm";
@@ -579,7 +711,7 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         if (it == form.fields.end()) throw std::invalid_argument("Unknown fiber calibration field: " + field_value.first);
         it->value = field_value.second;
     }
-    if (!temperature && !turn) {
+    if (!temperature && !turn && !loop) {
         auto selection = std::find_if(form.fields.begin(), form.fields.end(), [](const auto& f) { return f.key == "fiber_parameter"; });
         const auto selected = index(selection->value);
         if (selected >= keys.size()) throw std::invalid_argument("Invalid fiber landing parameter");
@@ -592,7 +724,11 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
     form.diagnostics = checked.diagnostics;
     if (checked) {
         const auto& fiber = *checked.request.fiber;
-        if (fiber.temperature) {
+        if (loop) {
+            form.fiber_sample_count = std::size_t(turn_range(*fiber.turn, false).count);
+            form.fiber_base_filament_slot = fiber.base_filament_slot;
+            form.fiber_filament_slot = fiber.fiber_filament_slot;
+        } else if (fiber.temperature) {
             const auto& sweep = *fiber.temperature;
             form.fiber_sample_count = std::size_t((sweep.start_c - sweep.end_c) / sweep.step_c + 1);
         } else if (fiber.turn) {
@@ -615,18 +751,25 @@ CalibrationValidationResult validate(const CalibrationParameters& form)
             return found->value;
         };
         const auto config = native_config(form.config);
-        if (get("fiber_filament_slot").empty())
-            throw std::invalid_argument("No continuous fiber material is available for calibration");
         FiberCalibrationInput input;
-        input.fiber_filament_slot = index(get("fiber_filament_slot"));
+        const bool loop = form.mode == CalibMode::Calib_Fiber_Closed_Loop;
+        if (loop) {
+            input.fiber_filament_slot = loop_fiber_slot(config);
+            input.base_filament_slot = calibration_base_slot(config,
+                "Select a thermoplastic outer wall material for loop calibration");
+        } else {
+            if (get("fiber_filament_slot").empty())
+                throw std::invalid_argument("No continuous fiber material is available for calibration");
+            input.fiber_filament_slot = index(get("fiber_filament_slot"));
+        }
         if (form.mode == CalibMode::Calib_Fiber_Temperature) {
-            input.base_filament_slot = temperature_base_slot(config);
+            input.base_filament_slot = calibration_base_slot(config);
             input.temperature = FiberTemperatureSweep{read_temperature(get("start")),
                 read_temperature(get("end")), read_temperature(get("step"))};
-        } else {
+        } else if (!loop) {
             input.base_filament_slot = index(get("base_filament_slot"));
         }
-        if (is_fiber_turn_calibration(form.mode)) {
+        if (is_fiber_turn_calibration(form.mode) || loop) {
             auto& turn = input.turn.emplace();
             turn.start = read_number(get("start"));
             turn.end = read_number(get("end"));
@@ -634,10 +777,10 @@ CalibrationValidationResult validate(const CalibrationParameters& form)
             if (form.mode == CalibMode::Calib_Fiber_Turn_Flow) {
                 turn.radius_mm = read_number(get("fixed_radius"));
                 if (!get("turn_pitch").empty()) turn.pitch_mm = read_number(get("turn_pitch"));
-            } else {
+            } else if (!loop) {
                 turn.group_spacing_mm = read_number(get("group_spacing"));
             }
-        } else if (!input.temperature) {
+        } else if (!input.temperature && !loop) {
             auto& sweep = input.sweep;
             const auto selected = index(get("fiber_parameter"));
             if (selected >= keys.size()) throw std::invalid_argument("Invalid fiber landing parameter");
@@ -664,7 +807,8 @@ std::shared_ptr<const FiberCalibrationPlan> prepare(const CalibrationRequest& re
 {
     if (!request.fiber ||
         request.fiber->temperature.has_value() != (request.mode == CalibMode::Calib_Fiber_Temperature) ||
-        request.fiber->turn.has_value() != is_fiber_turn_calibration(request.mode))
+        request.fiber->turn.has_value() != (is_fiber_turn_calibration(request.mode) ||
+            request.mode == CalibMode::Calib_Fiber_Closed_Loop))
         throw std::invalid_argument("Fiber calibration needs a sweep and material slots");
     auto prepared = layout(*request.fiber, config, request.mode);
     // PrintRegion resolves automatic widths by filament slot. Preserve the

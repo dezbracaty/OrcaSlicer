@@ -757,11 +757,14 @@ ContinuousFiberConfig resolve_continuous_fiber_config(const Layer& layer, const 
 
 ContinuousFiberConfig resolve_fiber_calibration_config(const PrintConfig& print,
     const PrintRegionConfig& region, unsigned slot, double layer_height,
-    double height, double length, double speed, double extra)
+    double height, double length, double speed, double extra, FiberPathPurpose purpose)
 {
     PrintRegionConfig sample = region;
-    sample.generate_reinforced_perimeters.value = false;
-    sample.generate_reinforced_infills.value = true;
+    const bool contour = purpose == FiberPathPurpose::Contour;
+    sample.generate_reinforced_perimeters.value = contour;
+    sample.generate_reinforced_infills.value = !contour;
+    sample.fiber_contour_layer_interval.value = 1;
+    sample.reinforced_perimeters_filament.value = int(slot + 1);
     sample.fiber_infill_layer_interval.value = 1;
     sample.reinforced_infill_pattern.value = ipRectilinear;
     sample.reinforced_infill_filament.value = int(slot + 1);
