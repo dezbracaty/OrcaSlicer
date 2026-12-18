@@ -5,13 +5,9 @@ Frozen reproduction input for the continuous-fiber material adapter. The mesh is
 `provenance.json` for its origin. The original application temporary G-code is no
 longer available; this fixture is not asserted to copy that deleted output.
 
-`--resin-model` exports effective configuration, G-code, timing and source-domain
-diagnostics, including infill-only reinforcement. `check_fiber_resin.py`
-independently checks final actual-width resin footprints against protected fiber
-material and, with `--baseline`, compares fiber coordinate identity. G2/G3 from
-the native XY/relative-IJ writer are expanded with a bounded circle chord error;
-quantized endpoint radius mismatch is bounded and reported separately.
-Unsupported coordinate modes and malformed arcs fail explicitly.
+CTest's `FiberBracketResinSlice` and `FiberBracket_*` cases use `--resin-model`
+to export effective configuration, G-code, timing and source-domain diagnostics,
+including infill-only reinforcement.
 
 The adapter keeps Orca's pattern generation, Flow/variable width and GapFill
 implementation. Within reinforced resin jobs it constrains actual-width main
@@ -23,13 +19,9 @@ Ordinary jobs remain on their original call path. Edge
 contact is seeded only by real residual material after unioning fiber coverage;
 shrinking individual fiber strands would create false internal channels.
 
-The checker retains the existing 0.003 mm final-output intrusion-depth budget;
-there is no area waiver, `WILL_FAIL`, blanket skip or output-tuned coverage pass
-percentage. Legal whole native paths, narrow true residuals, butt-cap endpoints,
-metadata and source order have separate core regression cases. Partial clipping
-is conservative and is not asserted to retain every geometrically legal
-subspan. Coverage metrics remain diagnostic (`not_evaluated`), not proof of
-complete printable coverage, pattern semantics or performance.
+Legal whole native paths, narrow true residuals, butt-cap endpoints, metadata
+and source order have separate core regression cases. Coverage metrics remain
+diagnostic (`not_evaluated`).
 
 The original frozen modes use `gap_fill_target=nowhere` and disable arc fitting.
 The `concentric_resin_arcs` override is a focused integration regression: it

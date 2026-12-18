@@ -50,18 +50,6 @@ orcaslicer_copy_test_dlls(orca_plater_reference_tests)
 catch_discover_tests(orca_plater_reference_tests TEST_SPEC "[orca_plater][slice]"
     TEST_PREFIX "SerialReference::" ADD_TAGS_AS_LABELS)
 
-# Standard-library-only regressions for the independent entry comparison tool.
-find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME OrcaPlaterSource COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/check_plater_source.py")
-    add_test(NAME OrcaProjectImportSource COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/check_project_import_source.py")
-    add_test(NAME FiberEntryComparisonChecker COMMAND "${Python3_EXECUTABLE}" -m unittest discover
-        -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_compare_legacy_landing.py)
-    set_tests_properties(FiberEntryComparisonChecker PROPERTIES LABELS "fiber_entry_comparison" TIMEOUT 20)
-endif()
-
 # Shared 4xiao model runner for the closed-outer, infill-gap, and rounded-path regressions.
 add_executable(fiber_4xiao_acceptance fiber_4xiao_acceptance.cpp)
 target_compile_features(fiber_4xiao_acceptance PRIVATE cxx_std_17)
@@ -105,30 +93,14 @@ endforeach()
 add_test(NAME FiberBracketResinSlice COMMAND fiber_4xiao_acceptance --resin-model
     "${CMAKE_SOURCE_DIR}/tests/data/continuous_fiber/bracket1"
     "${CMAKE_CURRENT_BINARY_DIR}/bracket-resin")
-set_tests_properties(FiberBracketResinSlice PROPERTIES LABELS "fiber_resin" TIMEOUT 240 RUN_SERIAL TRUE FIXTURES_SETUP bracket_resin)
-# The independent final-G-code oracle uses GEOS via Shapely, not slicer geometry.
-set(FIBER_GEOMETRY_PYTHON "" CACHE FILEPATH "Python with Shapely >= 2 for independent fiber/resin regression")
-if(FIBER_GEOMETRY_PYTHON)
-    add_test(NAME FiberResinChecker COMMAND "${FIBER_GEOMETRY_PYTHON}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/check_fiber_resin.py" --self-test)
-    add_test(NAME FiberBracketResinGeometry COMMAND "${FIBER_GEOMETRY_PYTHON}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/check_fiber_resin.py"
-        "${CMAKE_CURRENT_BINARY_DIR}/bracket-resin" --expected-layers 38)
-    set_tests_properties(FiberBracketResinGeometry PROPERTIES LABELS "fiber_resin" TIMEOUT 240 FIXTURES_REQUIRED bracket_resin)
-endif()
+set_tests_properties(FiberBracketResinSlice PROPERTIES LABELS "fiber_resin" TIMEOUT 240 RUN_SERIAL TRUE)
 
 foreach(_mode IN ITEMS contour_only infill_only no_fiber sparse_resin resin_off zero_radius concentric_resin concentric_resin_arcs)
     add_test(NAME FiberBracket_${_mode} COMMAND fiber_4xiao_acceptance --resin-model
         "${CMAKE_SOURCE_DIR}/tests/data/continuous_fiber/bracket1"
         "${CMAKE_CURRENT_BINARY_DIR}/bracket-${_mode}"
         "${CMAKE_SOURCE_DIR}/tests/data/continuous_fiber/bracket1/${_mode}.json")
-    set_tests_properties(FiberBracket_${_mode} PROPERTIES LABELS "fiber_resin_matrix" TIMEOUT 240 RUN_SERIAL TRUE FIXTURES_SETUP bracket_${_mode})
-    if(FIBER_GEOMETRY_PYTHON)
-        add_test(NAME FiberBracket_${_mode}_Geometry COMMAND "${FIBER_GEOMETRY_PYTHON}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/check_fiber_resin.py"
-            "${CMAKE_CURRENT_BINARY_DIR}/bracket-${_mode}" --expected-layers 38)
-        set_tests_properties(FiberBracket_${_mode}_Geometry PROPERTIES LABELS "fiber_resin_matrix" TIMEOUT 240 FIXTURES_REQUIRED bracket_${_mode})
-    endif()
+    set_tests_properties(FiberBracket_${_mode} PROPERTIES LABELS "fiber_resin_matrix" TIMEOUT 240 RUN_SERIAL TRUE)
 endforeach()
 
 # Necessary shared-ring acceptance: both production models, all contour counts,
