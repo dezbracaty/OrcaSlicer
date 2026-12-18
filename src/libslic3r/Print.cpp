@@ -3504,7 +3504,9 @@ size_t Print::fiber_calibration_sample_id(const FiberFragmentId& id) const
 {
     if (!m_fiber_calibration || m_objects.size() != 1 ||
         id.parent.domain.object_id != m_objects.front()->id().id ||
-        id.parent.domain.layer_id != 3 ||
+        (m_fiber_calibration->vfa_layers.empty() ? id.parent.domain.layer_id != 3 :
+            id.parent.domain.layer_id >= m_fiber_calibration->vfa_layers.size() ||
+            !m_fiber_calibration->vfa_layers[id.parent.domain.layer_id].fiber) ||
         id.parent.purpose != (m_fiber_calibration->closed_loop ? FiberPathPurpose::Contour : FiberPathPurpose::Infill) ||
         id.parent.path_ordinal >= m_fiber_calibration->trials.size() || id.fragment_ordinal != 0)
         return 0;
@@ -3514,6 +3516,110 @@ size_t Print::fiber_calibration_sample_id(const FiberFragmentId& id) const
 void Print::append_fiber_calibration_layer()
 {
     const FiberCalibrationPlan& plan = *m_fiber_calibration;
+    if (!plan.vfa_layers.empty()) {
+        if (m_objects.size() != 1 || m_objects.front()->instances().size() != 1 ||
+            m_objects.front()->get_shared_object() ||
+            m_objects.front()->layer_count() != plan.vfa_layers.size())
+            throw SlicingError("VFA calibration layers do not match the prepared tower");
+        PrintObject& object = *m_objects.front();
+        const Point shift = object.instances().front().shift;
+        Polyline3 centerline;
+        for (const auto& point : plan.vfa_centerline)
+            centerline.points.emplace_back(Point(Point::new_scale(point) - shift));
+        Polygon center_polygon;
+        for (const auto& point : centerline.points)
+            center_polygon.points.emplace_back(point.x(), point.y());
+        center_polygon.points.pop_back();
+        if (!center_polygon.is_counter_clockwise()) center_polygon.reverse();
+        const auto resolved = resolve_fiber_tool(m_config, plan.fiber_slot);
+        const auto limits = fiber_machine_limits(m_config, resolved.logical_extruder_id);
+        auto geometry = std::make_shared<FiberGeometryContext>();
+        geometry->config = m_config;
+        geometry->export_arcs = false;
+        geometry->coverage_cache = make_fiber_geometry_coverage_cache();
+        size_t sample = 0;
+        for (size_t i=0; i<plan.vfa_layers.size(); ++i) {
+            throw_if_canceled();
+            Layer& layer = *object.get_layer(int(i));
+            const auto& target = plan.vfa_layers[i];
+            if (std::abs(layer.print_z-target.z_mm)>1e-4 || layer.regions().size()!=1 ||
+                layer.lslices.empty() || layer.id()!=i)
+                throw SlicingError("VFA calibration layer height or region mismatch");
+            auto& region = *layer.regions().front();
+            // The first layer is the normally sliced foundation. Subsequent
+            // alternating resin layers follow the same centerline as fiber.
+            // In mixed layers resin is deposited beside the fiber, leaving its
+            // centerline free for the following tool.
+            if (i==0) continue;
+            region.perimeters.clear();
+            region.fills.clear();
+            region.thin_fills.clear();
+            const auto put_base = [&](const Polyline3& line, float width) {
+                const Flow flow = region.flow(frExternalPerimeter).with_width(width);
+                auto path = std::make_unique<ExtrusionPath>(erSolidInfill, flow.mm3_per_mm(),
+                    flow.width(), flow.height());
+                path->polyline = line;
+                auto collection = std::make_unique<ExtrusionEntityCollection>();
+                collection->no_sort = true;
+                collection->entities.push_back(path.release());
+                region.fills.entities.push_back(collection.release());
+            };
+            const auto put_offset_base = [&](float width, float distance) {
+                for (const float offset_distance : {distance,-distance})
+                    for (const auto& polygon : offset(center_polygon, offset_distance)) {
+                        Polyline3 path;
+                        for (const auto& point : polygon.points) path.points.emplace_back(point);
+                        path.points.push_back(path.points.front());
+                        put_base(path,width);
+                    }
+            };
+            if (!target.fiber) {
+                const float width = float(plan.vfa_base_width_mm/2 + .02);
+                put_offset_base(width, scale_((plan.vfa_base_width_mm-width)/2));
+                continue;
+            }
+            const auto& trial = plan.trials.at(sample);
+            auto config = resolve_fiber_calibration_config(m_config, region.region().config(), plan.fiber_slot,
+                plan.layer_height_mm, trial.height_mm, trial.length_mm, trial.speed_mm_s,
+                trial.extra_prefeed_mm, FiberPathPurpose::Contour);
+            config.geometry_context = geometry;
+            config.contour_max_speed_mm_s = target.speed_mm_s;
+            config.contour_min_speed_mm_s = std::min(config.contour_min_speed_mm_s, target.speed_mm_s);
+            // Preserve existing corner and passive tail planning. A separate
+            // tangent landing ends at the one and only deposition seam.
+            const auto& flow = config.contour_flow;
+            if (!plan.vfa_alternate) {
+                const float width = region.flow(frExternalPerimeter).width();
+                const float distance = scale_((flow.width()+width)/2);
+                put_offset_base(width, distance);
+            }
+            if (limits->maximum_z_mm>0 && layer.print_z+m_config.z_offset.value+trial.height_mm>limits->maximum_z_mm+EPSILON)
+                throw SlicingError("VFA calibration exceeds the tool's printable height");
+            ExtrusionPath ring(erContinuousFiberContour, flow.mm3_per_mm(), flow.width(), flow.height());
+            ring.polyline = centerline;
+            const FiberFragmentId id{{{object.id().id, i, 0, 0}, FiberPathPurpose::Contour, 0, sample}, 0};
+            const auto finish = make_independent_fiber_finish_route(ring, config, id);
+            ExtrusionPath source = ring;
+            const Point3 seam = centerline.points.front();
+            const Vec2d tangent = (centerline.points[1]-seam).head<2>().cast<double>().normalized();
+            const Point lead = Point::new_scale(tangent * trial.length_mm);
+            source.polyline.points.insert(source.polyline.points.begin(), Point3(seam.x()-lead.x(), seam.y()-lead.y(),coord_t{0}));
+            config.landing_length_mm = unscale<double>(lead.cast<double>().norm());
+            auto final = FiberPathFinalizer::finalize(source, layer.lslices, config, id, finish, {});
+            if (!final.prepared || final.prepared->entry.contact != seam)
+                throw SlicingError("VFA layer " + std::to_string(i) + ": " +
+                    (final.detail.empty() ? "invalid fiber execution path or seam" : final.detail));
+            auto path = std::make_unique<ExtrusionFiberPath>(source, erContinuousFiberContour,
+                std::move(final.prepared), FiberPathPurpose::Contour);
+            auto collection = std::make_unique<ExtrusionEntityCollection>();
+            collection->no_sort = true;
+            collection->entities.push_back(path.release());
+            region.fills.entities.push_back(collection.release());
+            ++sample;
+        }
+        if (sample != plan.trials.size()) throw SlicingError("VFA fiber layer count mismatch");
+        return;
+    }
     if (m_objects.size() != 1 || m_objects.front()->instances().size() != 1 ||
         m_objects.front()->get_shared_object() || m_objects.front()->layer_count() != 3)
         throw SlicingError("Fiber calibration requires exactly three base layers on one instance");

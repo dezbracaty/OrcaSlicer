@@ -26,7 +26,8 @@ enum class CalibMode : int {
     Calib_Fiber_Temperature = 15,
     Calib_Fiber_Turn_Radius = 16,
     Calib_Fiber_Turn_Flow = 17,
-    Calib_Fiber_Closed_Loop = 18
+    Calib_Fiber_Closed_Loop = 18,
+    Calib_Fiber_VFA = 19
 };
 
 enum class FiberLandingParameter { Height, Length, Speed, ExtraPrefeed };
@@ -49,11 +50,16 @@ struct FiberTurnSweep {
     std::optional<double> pitch_mm; // Parallel-leg center distance for the feed sweep.
     double group_spacing_mm{3}; // Clearance between radius groups' fiber footprints.
 };
+struct FiberVfaSweep {
+    double radius_mm{3}, start_speed_mm_s{6}, end_speed_mm_s{14}, step_speed_mm_s{2}, band_height_mm{5};
+    bool alternate_layers{true};
+};
 struct FiberCalibrationInput {
     std::size_t base_filament_slot{0}, fiber_filament_slot{0};
     FiberLandingSweep sweep;
     std::optional<FiberTemperatureSweep> temperature;
     std::optional<FiberTurnSweep> turn;
+    std::optional<FiberVfaSweep> vfa;
 };
 struct FiberCalibrationSample {
     std::size_t id{0};
@@ -72,7 +78,7 @@ inline bool is_fiber_turn_calibration(CalibMode mode) noexcept
 inline bool is_fiber_calibration(CalibMode mode) noexcept
 {
     return mode == CalibMode::Calib_Fiber_Landing || mode == CalibMode::Calib_Fiber_Temperature ||
-           is_fiber_turn_calibration(mode) || mode == CalibMode::Calib_Fiber_Closed_Loop;
+           is_fiber_turn_calibration(mode) || mode == CalibMode::Calib_Fiber_Closed_Loop || mode == CalibMode::Calib_Fiber_VFA;
 }
 
 // Values passed by the original calib_dlg.cpp to Plater. Units and sampling

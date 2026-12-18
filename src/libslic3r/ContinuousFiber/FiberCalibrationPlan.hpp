@@ -28,5 +28,14 @@ struct FiberCalibrationPlan {
     std::vector<Trial> trials;
     std::optional<TemperatureControl> temperature;
     bool closed_loop{false};
+    struct VfaLayer {
+        double z_mm, speed_mm_s;
+        bool fiber;
+    };
+    std::vector<Vec2d> vfa_centerline;
+    std::vector<VfaLayer> vfa_layers;
+    bool vfa_alternate{false};
+    double vfa_base_width_mm{0};
+    double vfa_model_half_width_mm{0};
 };
 }

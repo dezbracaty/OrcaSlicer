@@ -1,8 +1,13 @@
 #include "OrcaCalibrationInternal.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ContinuousFiber/ContinuousFiberConfig.hpp"
+#include "libslic3r/ContinuousFiber/FiberVfaGeometry.hpp"
 #include "libslic3r/ContinuousFiber/PreparedFiberPath.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/Format/DRC.hpp"
+#include "libslic3r/TriangleMeshSlicer.hpp"
+#include "libslic3r/SlicesToTriangleMesh.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Triangulation.hpp"
 #include <algorithm>
@@ -181,6 +186,7 @@ void append_label(Polygons& strokes, const std::string& label, const Vec2d& righ
 struct Layout {
     std::shared_ptr<FiberCalibrationPlan> plan;
     std::vector<FiberCalibrationSample> samples;
+    ExPolygons vfa_footprint, vfa_foundation;
     std::array<Vec2d, 5> corners;
     std::vector<std::string> labels;
     std::vector<double> label_column_offsets_mm;
@@ -189,6 +195,49 @@ struct Layout {
     double finish_reserve_mm = 0;
     double loop_margin_mm = 0;
 };
+
+// The original VFA has five one-layer perforated angle plaques. Extract
+// their actual outlines from its bottom section, excluding the old tower
+// rails, and attach them to the outward rail of the corresponding new arm.
+ExPolygons vfa_foundation(const ExPolygons& footprint, const Vec2d& shift, double half_width)
+{
+    TriangleMesh original;
+    const auto path = resources_dir() + "/calib/vfa/vfa.drc";
+    if (!load_drc(path.c_str(), &original))
+        throw std::invalid_argument("Cannot load the original VFA angle plaques");
+    const auto bounds = original.bounding_box();
+    auto section = union_ex(slice_mesh(original.its, float(bounds.min.z() + .1), MeshSlicingParams{}));
+    translate(section, Point::new_scale(-bounds.center().head<2>()));
+    ExPolygons foundation = footprint;
+    struct Plaque {
+        Vec2d root;
+        double angle, start, end;
+    };
+    const std::array<Plaque, 5> plaques{{
+        {{-3.927, 3.7435}, 0, 23, 37},
+        {{-3.666721, 3.851779}, 45, 21, 42},
+        {{-3.608950, 4.294434}, 120, 21, 38},
+        {{-4.110484, 4.429800}, 210, 22, 39},
+        {{-4.294500, 4.112000}, 270, 18, 35}
+    }};
+    for (const auto& plaque : plaques) {
+        const double angle = plaque.angle * PI / 180;
+        const Vec2d direction(std::cos(angle), std::sin(angle));
+        const Vec2d normal(-direction.y(), direction.x());
+        Polygon crop;
+        for (const Vec2d uv : {Vec2d(plaque.start, -.5), Vec2d(plaque.end, -.5),
+                               Vec2d(plaque.end, 14), Vec2d(plaque.start, 14)})
+            crop.points.push_back(Point::new_scale(plaque.root + uv.x()*direction + uv.y()*normal));
+        auto plate = intersection_ex(section, ExPolygons{ExPolygon(crop)});
+        if (plate.empty())
+            throw std::invalid_argument("Missing original VFA angle plaque");
+        translate(plate, Point::new_scale(shift + (1.5 + half_width - .55)*normal));
+        foundation = union_ex(foundation, plate);
+    }
+    if (foundation.size() != footprint.size())
+        throw std::invalid_argument("VFA angle plaques must connect to the tower foundation");
+    return foundation;
+}
 
 struct TurnRange {
     int64_t first, step, count;
@@ -214,6 +263,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
     const bool turn_flow = mode == CalibMode::Calib_Fiber_Turn_Flow;
     const bool turn_radius = mode == CalibMode::Calib_Fiber_Turn_Radius;
     const bool loop = mode == CalibMode::Calib_Fiber_Closed_Loop;
+    const bool vfa = mode == CalibMode::Calib_Fiber_VFA;
     if (temperature && config.opt_string("printer_model") != "CFSYS Alpha500 Printer")
         throw std::invalid_argument(heater_gate);
     const auto parameter = static_cast<std::size_t>(sweep.parameter);
@@ -250,6 +300,8 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
         first = int64_t(temperature->start_c) * 1000;
         step = -int64_t(temperature->step_c) * 1000;
         count = delta / temperature->step_c + 1;
+    } else if (vfa) {
+        first = step = count = 0;
     } else if (turn) {
         const auto range = turn_range(*turn, turn_flow);
         first = range.first;
@@ -263,7 +315,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
             throw std::invalid_argument("Fiber calibration requires at least two values and a positive step");
         count = (last - first) / step + 1;
     }
-    if (temperature || turn || loop) {
+    if (temperature || turn || loop || vfa) {
         for (std::size_t i = 0; i < members.size(); ++i) {
             fixed.*members[i] = config.opt_float(config_keys[i]);
             if (!std::isfinite(fixed.*members[i]) || fixed.*members[i] < 0)
@@ -298,6 +350,92 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
     }
     const double base_line_width = *std::max_element(result.wall_widths_mm.begin(), result.wall_widths_mm.end());
     result.label_stroke_mm = std::max(0.7, 1.75 * base_line_width);
+    if (vfa) {
+        if (!input.vfa) throw std::invalid_argument("Missing fiber VFA parameters");
+        const auto& spec = *input.vfa;
+        const auto first_speed = grid(spec.start_speed_mm_s);
+        const auto last_speed = grid(spec.end_speed_mm_s);
+        const auto speed_step = grid(spec.step_speed_mm_s);
+        if (spec.radius_mm < 1.5 || spec.radius_mm > 5 || !std::isfinite(spec.radius_mm))
+            throw std::invalid_argument("VFA return radius must be between 1.5 and 5 mm");
+        if (first_speed <= 0 || last_speed < first_speed || speed_step <= 0 ||
+            (last_speed - first_speed) % speed_step != 0 || spec.end_speed_mm_s > 100 ||
+            spec.band_height_mm < 2*h || !std::isfinite(spec.band_height_mm))
+            throw std::invalid_argument("Invalid VFA speed range or band height");
+        const int64_t bands = (last_speed - first_speed) / speed_step + 1;
+        const double height = bands * spec.band_height_mm;
+        if (!std::isfinite(height) || height / h > 3000)
+            throw std::invalid_argument("VFA tower exceeds the supported layer count");
+        PrintRegionConfig region;
+        region.apply(config, true);
+        const auto process = resolve_fiber_calibration_config(print, region,
+            unsigned(input.fiber_filament_slot), h, fixed.height_mm, fixed.length_mm,
+            fixed.speed_mm_s, fixed.extra_prefeed_mm, FiberPathPurpose::Contour);
+        if (fixed.height_mm <= 0 || fixed.length_mm <= 0 || fixed.speed_mm_s <= 0 ||
+            process.cut_to_contact_length_mm <= 0)
+            throw std::invalid_argument("VFA requires positive landing and cutting distances");
+        const double base_width = fiber_width + 2 * process.contour_boundary_clearance_mm + .04;
+        const double half_width = spec.alternate_layers ? base_width / 2 :
+            fiber_width / 2 + base_line_width + .04;
+        if (half_width >= 1.5 || base_width > 4 * nozzle)
+            throw std::invalid_argument("VFA rail pitch or base nozzle cannot support the selected fiber width");
+        const double max_z = initial_h + height + fixed.height_mm + print.z_offset.value;
+        if ((fiber_limits->maximum_z_mm > 0 && max_z > fiber_limits->maximum_z_mm) ||
+            (base_limits->maximum_z_mm > 0 && max_z > base_limits->maximum_z_mm))
+            throw std::invalid_argument("VFA tower exceeds the tool's printable height");
+        result.plan = std::make_shared<FiberCalibrationPlan>();
+        auto& plan = *result.plan;
+        plan.base_slot = unsigned(input.base_filament_slot);
+        plan.fiber_slot = unsigned(input.fiber_filament_slot);
+        plan.filament_map = print.filament_map.values;
+        plan.layer_height_mm = h;
+        plan.base_top_mm = initial_h;
+        plan.closed_loop = true;
+        plan.vfa_alternate = spec.alternate_layers;
+        plan.vfa_base_width_mm = base_width;
+        plan.vfa_model_half_width_mm = half_width;
+        plan.vfa_centerline = fiber_vfa_centerline(spec.radius_mm);
+        Vec2d low = plan.vfa_centerline.front(), high = low;
+        for (const auto& point : plan.vfa_centerline) {
+            low = low.cwiseMin(point);
+            high = high.cwiseMax(point);
+        }
+        const Vec2d shift = (lo + hi - low - high) / 2;
+        Polygon center;
+        for (auto& point : plan.vfa_centerline) {
+            point += shift;
+            center.points.push_back(Point::new_scale(point));
+        }
+        center.points.pop_back();
+        if (!center.is_counter_clockwise()) center.reverse();
+        const auto envelope = offset_ex(ExPolygons{ExPolygon(center)}, scale_(half_width + 1));
+        if (!diff_ex(envelope, base_limits->tip_xy).empty() ||
+            !diff_ex(envelope, fiber_limits->tip_xy).empty())
+            throw std::invalid_argument("VFA tower does not fit the shared printable area");
+        const auto outer = offset_ex(ExPolygons{ExPolygon(center)}, scale_(half_width));
+        const auto inner = offset_ex(ExPolygons{ExPolygon(center)}, -scale_(half_width));
+        result.vfa_footprint = diff_ex(outer, inner);
+        result.vfa_foundation = vfa_foundation(result.vfa_footprint, shift, half_width);
+        if (!diff_ex(result.vfa_foundation, base_limits->tip_xy).empty())
+            throw std::invalid_argument("VFA angle plaques do not fit the base tool printable area");
+        plan.vfa_layers.push_back({initial_h, 0, false});
+        const auto layers = std::size_t(std::ceil(height / h - 1e-7));
+        for (std::size_t layer = 1; layer <= layers; ++layer) {
+            const double z = initial_h + layer*h;
+            const auto band = std::min<int64_t>(bands-1, int64_t(std::floor((layer-1)*h/spec.band_height_mm + 1e-8)));
+            const double speed = double(first_speed + band*speed_step)/1000;
+            const bool fiber = !spec.alternate_layers || layer % 2 == 1;
+            plan.vfa_layers.push_back({z, speed, fiber});
+            if (fiber) {
+                const auto& seam = plan.vfa_centerline.front();
+                plan.trials.push_back({seam, seam, fixed.height_mm, fixed.length_mm, fixed.speed_mm_s,
+                    fixed.extra_prefeed_mm, 0, std::nullopt, std::nullopt});
+                const ToolpathPoint point{float(seam.x()), float(seam.y()), float(z)};
+                result.samples.push_back({result.samples.size()+1, speed, "mm/s", fixed, point, point, std::nullopt});
+            }
+        }
+        return result;
+    }
     if (loop) {
         PrintRegionConfig region;
         region.apply(config, true);
@@ -540,6 +678,13 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
 
 TriangleMesh base_mesh(const Layout& layout)
 {
+    if (!layout.plan->vfa_centerline.empty()) {
+        const auto& plan = *layout.plan;
+        // Only the first base layer carries the plaques. Reuse the standard
+        // slice-to-mesh path to join it to the unchanged five-arm tower.
+        return TriangleMesh(slices_to_mesh({layout.vfa_foundation, layout.vfa_footprint},
+            0, plan.vfa_layers.back().z_mm - plan.base_top_mm, plan.base_top_mm));
+    }
     Polygons strokes;
     const Vec2d& first_start = layout.plan->trials.front().start_mm;
     const double margin = layout.plan->closed_loop ? layout.loop_margin_mm :
@@ -653,11 +798,19 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         f.enabled = f.enum_items.size() > 1;
     };
     const bool loop = mode == CalibMode::Calib_Fiber_Closed_Loop;
+    const bool vfa = mode == CalibMode::Calib_Fiber_VFA;
     if (!loop) {
         if (!temperature) material_field("base_filament_slot", "Base material", "thermoplastic");
         material_field("fiber_filament_slot", temperature ? "Fiber calibration material" : "Fiber material", "continuous_fiber");
     }
-    if (loop) {
+    if (vfa) {
+        add("radius", "Return radius", "3", SettingType::Float, "mm");
+        add("alternate_layers", "Alternate base and fiber layers", "1", SettingType::Boolean);
+        add("start", "Start deposition speed", "6", SettingType::Float, "mm/s");
+        add("end", "End deposition speed", "14", SettingType::Float, "mm/s");
+        add("step", "Deposition speed step", "2", SettingType::Float, "mm/s");
+        add("band_height", "Speed band height", "1", SettingType::Float, "mm");
+    } else if (loop) {
         add("start", "Start radius", default_loop_range[0], SettingType::Float, "mm");
         add("end", "End radius", default_loop_range[1], SettingType::Float, "mm");
         add("step", "Step", default_loop_range[2], SettingType::Float, "mm");
@@ -711,7 +864,7 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         if (it == form.fields.end()) throw std::invalid_argument("Unknown fiber calibration field: " + field_value.first);
         it->value = field_value.second;
     }
-    if (!temperature && !turn && !loop) {
+    if (!temperature && !turn && !loop && !vfa) {
         auto selection = std::find_if(form.fields.begin(), form.fields.end(), [](const auto& f) { return f.key == "fiber_parameter"; });
         const auto selected = index(selection->value);
         if (selected >= keys.size()) throw std::invalid_argument("Invalid fiber landing parameter");
@@ -724,7 +877,9 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
     form.diagnostics = checked.diagnostics;
     if (checked) {
         const auto& fiber = *checked.request.fiber;
-        if (loop) {
+        if (vfa) {
+            form.fiber_sample_count = layout(fiber, config, mode).samples.size();
+        } else if (loop) {
             form.fiber_sample_count = std::size_t(turn_range(*fiber.turn, false).count);
             form.fiber_base_filament_slot = fiber.base_filament_slot;
             form.fiber_filament_slot = fiber.fiber_filament_slot;
@@ -753,6 +908,7 @@ CalibrationValidationResult validate(const CalibrationParameters& form)
         const auto config = native_config(form.config);
         FiberCalibrationInput input;
         const bool loop = form.mode == CalibMode::Calib_Fiber_Closed_Loop;
+        const bool vfa = form.mode == CalibMode::Calib_Fiber_VFA;
         if (loop) {
             input.fiber_filament_slot = loop_fiber_slot(config);
             input.base_filament_slot = calibration_base_slot(config,
@@ -769,7 +925,12 @@ CalibrationValidationResult validate(const CalibrationParameters& form)
         } else if (!loop) {
             input.base_filament_slot = index(get("base_filament_slot"));
         }
-        if (is_fiber_turn_calibration(form.mode) || loop) {
+        if (vfa) {
+            const auto& alternate = get("alternate_layers");
+            if (alternate != "0" && alternate != "1") throw std::invalid_argument("Invalid layer alternation");
+            input.vfa = FiberVfaSweep{read_number(get("radius")), read_number(get("start")),
+                read_number(get("end")), read_number(get("step")), read_number(get("band_height")), alternate == "1"};
+        } else if (is_fiber_turn_calibration(form.mode) || loop) {
             auto& turn = input.turn.emplace();
             turn.start = read_number(get("start"));
             turn.end = read_number(get("end"));
@@ -806,6 +967,7 @@ std::shared_ptr<const FiberCalibrationPlan> prepare(const CalibrationRequest& re
     DynamicPrintConfig& config, Model& model, std::vector<FiberCalibrationSample>& samples)
 {
     if (!request.fiber ||
+        request.fiber->vfa.has_value() != (request.mode == CalibMode::Calib_Fiber_VFA) ||
         request.fiber->temperature.has_value() != (request.mode == CalibMode::Calib_Fiber_Temperature) ||
         request.fiber->turn.has_value() != (is_fiber_turn_calibration(request.mode) ||
             request.mode == CalibMode::Calib_Fiber_Closed_Loop))
