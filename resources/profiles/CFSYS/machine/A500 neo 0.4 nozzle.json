@@ -1,0 +1,9 @@
+{
+    "type": "machine",
+    "setting_id": "CFSYS-A500NEO-040",
+    "name": "A500 neo 0.4 nozzle",
+    "from": "system",
+    "instantiation": "true",
+    "inherits": "CFSYS Alpha500 Printer 0.4 nozzle",
+    "printer_model": "A500 neo"
+}
