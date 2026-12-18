@@ -2904,8 +2904,8 @@ SliceFiberMaskInput project_mask_from_json(const ProjectJson& j) {
 }
 void restore_project_edit_metadata(const std::string& path,ProjectScene& scene) {
     mz_zip_archive archive{};
-    if(!mz_zip_reader_init_file(&archive,path.c_str(),0))throw std::runtime_error("Cannot read project editing metadata");
-    const auto close=[&] {mz_zip_reader_end(&archive);};
+    if(!Slic3r::open_zip_reader(&archive,path))throw std::runtime_error("Cannot read project editing metadata");
+    const auto close=[&] {Slic3r::close_zip_reader(&archive);};
     try {
         if(mz_zip_reader_locate_file(&archive,project_edit_metadata,nullptr,0)<0){close();return;}
         std::vector<unsigned char> bytes;
