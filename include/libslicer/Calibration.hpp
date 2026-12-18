@@ -27,7 +27,8 @@ enum class CalibMode : int {
     Calib_Fiber_Turn_Radius = 16,
     Calib_Fiber_Turn_Flow = 17,
     Calib_Fiber_Closed_Loop = 18,
-    Calib_Fiber_VFA = 19
+    Calib_Fiber_VFA = 19,
+    Calib_Fiber_Finish_Extension = 20
 };
 
 struct CalibrationEntry {
@@ -69,7 +70,7 @@ struct FiberVfaSweep {
 };
 struct FiberCalibrationInput {
     std::size_t base_filament_slot{0}, fiber_filament_slot{0};
-    FiberLandingSweep sweep;
+    FiberLandingSweep sweep; // Finish-extension mode uses only start/end/step, in mm.
     std::optional<FiberTemperatureSweep> temperature;
     std::optional<FiberTurnSweep> turn;
     std::optional<FiberVfaSweep> vfa;
@@ -91,7 +92,8 @@ inline bool is_fiber_turn_calibration(CalibMode mode) noexcept
 inline bool is_fiber_calibration(CalibMode mode) noexcept
 {
     return mode == CalibMode::Calib_Fiber_Landing || mode == CalibMode::Calib_Fiber_Temperature ||
-           is_fiber_turn_calibration(mode) || mode == CalibMode::Calib_Fiber_Closed_Loop || mode == CalibMode::Calib_Fiber_VFA;
+           is_fiber_turn_calibration(mode) || mode == CalibMode::Calib_Fiber_Closed_Loop || mode == CalibMode::Calib_Fiber_VFA ||
+           mode == CalibMode::Calib_Fiber_Finish_Extension;
 }
 
 // Values passed by the original calib_dlg.cpp to Plater. Units and sampling

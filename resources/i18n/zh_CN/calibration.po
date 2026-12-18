@@ -416,3 +416,9 @@ msgstr "YOLO（Perfectionist）"
 
 msgid "YOLO (Recommended)"
 msgstr "YOLO（推荐）"
+
+msgid "Fiber finish extension calibration"
+msgstr "纤维丝额外空走校准"
+
+msgid "Compare independent equal-length fiber lines with different non-depositing finish travel."
+msgstr "比较等长独立纤维线在不同收尾空走距离下的效果。"

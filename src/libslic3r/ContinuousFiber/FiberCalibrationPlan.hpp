@@ -16,6 +16,7 @@ struct FiberCalibrationPlan {
         int temperature_c{0};
         std::optional<Turn> turn;
         std::optional<double> loop_radius_mm; // start_mm is the seam for a loop.
+        std::optional<double> finish_extension_mm;
     };
     struct TemperatureControl {
         unsigned physical_tool;

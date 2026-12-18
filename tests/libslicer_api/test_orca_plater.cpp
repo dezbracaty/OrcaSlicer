@@ -603,7 +603,7 @@ TEST_CASE("calibration catalog preserves action IDs and execution mode order", "
         M::Calib_Retraction_tower, M::Calib_Input_shaping_freq, M::Calib_Input_shaping_damp,
         M::Calib_Cornering, M::Calib_Tolerance_Model, M::Calib_Fiber_Landing,
         M::Calib_Fiber_Temperature, M::Calib_Fiber_Turn_Radius, M::Calib_Fiber_Turn_Flow,
-        M::Calib_Fiber_Closed_Loop, M::Calib_Fiber_VFA};
+        M::Calib_Fiber_Closed_Loop, M::Calib_Fiber_VFA, M::Calib_Fiber_Finish_Extension};
     auto library = open_library();
     CHECK(library->calibration_modes() == expected_modes);
 
@@ -613,7 +613,7 @@ TEST_CASE("calibration catalog preserves action IDs and execution mode order", "
         "calibration.frequency", "calibration.damping", "calibration.vfa",
         "calibration.tolerance", "calibration.fiber.landing", "calibration.fiber.temperature",
         "calibration.fiber.turn_radius", "calibration.fiber.turn_flow",
-        "calibration.fiber.closed_loop", "calibration.fiber.vfa"};
+        "calibration.fiber.closed_loop", "calibration.fiber.vfa", "calibration.fiber.finish_extension"};
     const auto catalog = libslicer::calibration_catalog();
     REQUIRE(catalog.size() == expected_ids.size());
     for (std::size_t i = 0; i < catalog.size(); ++i) {

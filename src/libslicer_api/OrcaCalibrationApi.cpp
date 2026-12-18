@@ -40,6 +40,7 @@ constexpr CalibrationRow calibration_rows[] = {
     {M::Calib_Fiber_Turn_Flow, "calibration.fiber.turn_flow", "Turn flow calibration", "Fiber Calibration", 140, "Use a verified radius. 100% is the baseline feed; the multiplier applies to active deposition on the two arcs.", "", "%1 fiber test lines"},
     {M::Calib_Fiber_Closed_Loop, "calibration.fiber.closed_loop", "Fiber closed-loop calibration", "Fiber Calibration", 150, "Each radius is deposited as one independent loop. Numbers mark the radius and arrows point to the landing and closure seam.", "", "%1 loops"},
     {M::Calib_Fiber_VFA, "calibration.fiber.vfa", "Five-Arm Fiber VFA", "Fiber Calibration", 160, "Each band uses a fixed return radius and a single closed path per layer. Alternating layers switch between base and fiber.", "", "%1 fiber deposition layers"},
+    {M::Calib_Fiber_Finish_Extension, "calibration.fiber.finish_extension", "Fiber finish extension calibration", "Fiber Calibration", 170, "Compare independent equal-length fiber lines with different non-depositing finish travel.", "", "%1 fiber test lines"},
 };
 }
 

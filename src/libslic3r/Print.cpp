@@ -3657,6 +3657,8 @@ void Print::append_fiber_calibration_layer()
         auto config = resolve_fiber_calibration_config(m_config, region.config(), plan.fiber_slot,
             plan.layer_height_mm, trial.height_mm, trial.length_mm, trial.speed_mm_s, trial.extra_prefeed_mm, purpose);
         config.geometry_context = geometry;
+        if (trial.finish_extension_mm)
+            config.finish_extension_length_mm = *trial.finish_extension_mm;
         const auto& flow = plan.closed_loop ? config.contour_flow : config.infill_flow;
         ExtrusionPath source(role, flow.mm3_per_mm(), flow.width(), flow.height());
         const Point p0 = Point::new_scale(trial.start_mm) - shift;

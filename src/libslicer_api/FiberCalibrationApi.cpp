@@ -264,6 +264,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
     const bool turn_radius = mode == CalibMode::Calib_Fiber_Turn_Radius;
     const bool loop = mode == CalibMode::Calib_Fiber_Closed_Loop;
     const bool vfa = mode == CalibMode::Calib_Fiber_VFA;
+    const bool extension = mode == CalibMode::Calib_Fiber_Finish_Extension;
     if (temperature && config.opt_string("printer_model") != "CFSYS Alpha500 Printer")
         throw std::invalid_argument(heater_gate);
     const auto parameter = static_cast<std::size_t>(sweep.parameter);
@@ -315,7 +316,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
             throw std::invalid_argument("Fiber calibration requires at least two values and a positive step");
         count = (last - first) / step + 1;
     }
-    if (temperature || turn || loop || vfa) {
+    if (temperature || turn || loop || vfa || extension) {
         for (std::size_t i = 0; i < members.size(); ++i) {
             fixed.*members[i] = config.opt_float(config_keys[i]);
             if (!std::isfinite(fixed.*members[i]) || fixed.*members[i] < 0)
@@ -544,7 +545,8 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
                 throw std::invalid_argument("Fiber radius group spacing must be non-negative");
         }
     }
-    const double finish_length = config.opt_float("fiber_finish_extension_length");
+    const double finish_length = extension ? double(first + (count - 1) * step) / 1000 :
+        config.opt_float("fiber_finish_extension_length");
     const double minimum_path = config.opt_float("fiber_minimum_path_length");
     const double start_stabilization = config.opt_float("fiber_start_stabilization_length");
     const double cut_budget = print.fiber_cut_to_contact_length.value + config.opt_float("fiber_minimum_effective_length");
@@ -605,11 +607,11 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
         const auto ticks = first + i * step;
         const double value = double(ticks) / 1000;
         auto landing = fixed;
-        if (!temperature && !turn) {
+        if (!temperature && !turn && !extension) {
             landing.*members[parameter] = value;
             for (const auto member : members) (void)grid(landing.*member);
         }
-        if ((!temperature && !turn && (parameter == 1 || parameter == 2) && landing.height_mm <= 0) ||
+        if ((!temperature && !turn && !extension && (parameter == 1 || parameter == 2) && landing.height_mm <= 0) ||
             (landing.height_mm > 0 && landing.speed_mm_s <= 0))
             throw std::invalid_argument("Landing length or speed calibration requires positive height and descent speed");
         if (fiber_limits->maximum_z_mm > 0 && plan.base_top_mm + h + print.z_offset.value + landing.height_mm > fiber_limits->maximum_z_mm)
@@ -619,7 +621,7 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
         auto& column_width = column_offsets[std::size_t(i) % label_columns];
         column_width = std::max(column_width, label_width(result.labels.back(), result.label_stroke_mm));
         result.samples.push_back({std::size_t(i + 1), value,
-            temperature ? "°C" : turn ? (turn_flow ? "%" : "mm") : units[parameter], landing, {}, {},
+            temperature ? "°C" : extension ? "mm" : turn ? (turn_flow ? "%" : "mm") : units[parameter], landing, {}, {},
             turn ? std::optional<double>{turn_flow ? value / 100 : value} : std::nullopt});
     }
 
@@ -669,7 +671,8 @@ Layout layout(const FiberCalibrationInput& input, const DynamicPrintConfig& conf
             sample_y += diameter + fiber_width + turn->group_spacing_mm;
         }
         plan.trials.push_back({a, end, landing.height_mm, landing.length_mm, landing.speed_mm_s,
-            landing.extra_prefeed_mm, temperature ? int(sample.value) : 0, turn_trial});
+            landing.extra_prefeed_mm, temperature ? int(sample.value) : 0, turn_trial, std::nullopt,
+            extension ? std::optional<double>{sample.value} : std::nullopt});
         sample.start_mm = {float(a.x()), float(a.y()), float(plan.base_top_mm + h)};
         sample.end_mm = {float(end.x()), float(end.y()), float(plan.base_top_mm + h)};
     }
@@ -799,6 +802,7 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
     };
     const bool loop = mode == CalibMode::Calib_Fiber_Closed_Loop;
     const bool vfa = mode == CalibMode::Calib_Fiber_VFA;
+    const bool extension = mode == CalibMode::Calib_Fiber_Finish_Extension;
     if (!loop) {
         if (!temperature) material_field("base_filament_slot", "Base material", "thermoplastic");
         material_field("fiber_filament_slot", temperature ? "Fiber calibration material" : "Fiber material", "continuous_fiber");
@@ -821,6 +825,10 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         add("start", "Start radius", default_loop_range[0], SettingType::Float, "mm");
         add("end", "End radius", default_loop_range[1], SettingType::Float, "mm");
         add("step", "Step", default_loop_range[2], SettingType::Float, "mm");
+    } else if (extension) {
+        add("start", "Start value", "0", SettingType::Float, "mm");
+        add("end", "End value", "20", SettingType::Float, "mm");
+        add("step", "Step", "5", SettingType::Float, "mm");
     } else if (temperature) {
         auto slot_text = form.fields.front().value;
         for (const auto& [key, value] : values)
@@ -871,7 +879,7 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         if (it == form.fields.end()) throw std::invalid_argument("Unknown fiber calibration field: " + field_value.first);
         it->value = field_value.second;
     }
-    if (!temperature && !turn && !loop && !vfa) {
+    if (!temperature && !turn && !loop && !vfa && !extension) {
         auto selection = std::find_if(form.fields.begin(), form.fields.end(), [](const auto& f) { return f.key == "fiber_parameter"; });
         const auto selected = index(selection->value);
         if (selected >= keys.size()) throw std::invalid_argument("Invalid fiber landing parameter");
@@ -948,6 +956,10 @@ CalibrationValidationResult validate(const CalibrationParameters& form)
             } else if (!loop) {
                 turn.group_spacing_mm = read_number(get("group_spacing"));
             }
+        } else if (form.mode == CalibMode::Calib_Fiber_Finish_Extension) {
+            input.sweep.start = read_number(get("start"));
+            input.sweep.end = read_number(get("end"));
+            input.sweep.step = read_number(get("step"));
         } else if (!input.temperature && !loop) {
             auto& sweep = input.sweep;
             const auto selected = index(get("fiber_parameter"));
