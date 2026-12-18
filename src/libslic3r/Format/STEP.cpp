@@ -24,6 +24,8 @@
 #include "Interface_Static.hxx"
 #include "XCAFDoc_DocumentTool.hxx"
 #include "XCAFDoc_ShapeTool.hxx"
+#include "NCollection_Sequence.hxx"
+#include "TDF_Label.hxx"
 #include "XCAFApp_Application.hxx"
 #include "TopoDS_Solid.hxx"
 #include "TopoDS_Compound.hxx"
@@ -188,7 +190,7 @@ static void getNamedSolids(const TopLoc_Location& location,
     std::string fullName{name};
 
     TopLoc_Location localLocation = location * shapeTool->GetLocation(label);
-    TDF_LabelSequence components;
+    NCollection_Sequence<TDF_Label> components;
     if (shapeTool->GetComponents(referredLabel, components)) {
         for (Standard_Integer compIndex = 1; compIndex <= components.Length(); ++compIndex) {
             getNamedSolids(localLocation, fullName, id, shapeTool, components.Value(compIndex), namedSolids, isSplitCompound);
@@ -468,7 +470,7 @@ Step::Step_Status Step::load()
         if (cb_cancel) return;
         progress = 6;
         m_shape_tool = XCAFDoc_DocumentTool::ShapeTool(m_doc->Main());
-        TDF_LabelSequence topLevelShapes;
+        NCollection_Sequence<TDF_Label> topLevelShapes;
         m_shape_tool->GetFreeShapes(topLevelShapes);
         unsigned int id{ 1 };
         Standard_Integer topShapeLength = topLevelShapes.Length() + 1;
@@ -527,7 +529,7 @@ Step::Step_Status Step::mesh(Model* model,
     new_object->input_file = m_path.c_str();
 
     auto task = new boost::thread(Slic3r::create_thread([&]() -> void {
-        TDF_LabelSequence topLevelShapes;
+        NCollection_Sequence<TDF_Label> topLevelShapes;
         m_shape_tool->GetFreeShapes(topLevelShapes);
         unsigned int id{ 1 };
         Standard_Integer topShapeLength = topLevelShapes.Length() + 1;
