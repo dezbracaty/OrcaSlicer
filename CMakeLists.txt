@@ -302,6 +302,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/libslicer"
 )
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources/calib"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/handy_models"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/i18n"
     DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}")
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/OrcaFilamentLibrary.json"

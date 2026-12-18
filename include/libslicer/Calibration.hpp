@@ -30,6 +30,19 @@ enum class CalibMode : int {
     Calib_Fiber_VFA = 19
 };
 
+struct CalibrationEntry {
+    std::string id;
+    CalibMode initial_mode;
+    std::string label;
+    std::string group;
+    std::string guidance;
+    std::string guide_slug;
+    std::string sample_label;
+};
+
+LIBSLICER_API std::vector<CalibrationEntry> calibration_catalog();
+LIBSLICER_API CalibrationEntry calibration_entry(CalibMode mode);
+
 enum class FiberLandingParameter { Height, Length, Speed, ExtraPrefeed };
 struct FiberLandingValues {
     double height_mm{0}, length_mm{0}, speed_mm_s{0}, extra_prefeed_mm{0};
@@ -51,7 +64,7 @@ struct FiberTurnSweep {
     double group_spacing_mm{3}; // Clearance between radius groups' fiber footprints.
 };
 struct FiberVfaSweep {
-    double radius_mm{3}, start_speed_mm_s{6}, end_speed_mm_s{14}, step_speed_mm_s{2}, band_height_mm{5};
+    double radius_mm{3}, start_speed_mm_s{6}, end_speed_mm_s{14}, step_speed_mm_s{2}, band_height_mm{1};
     bool alternate_layers{true};
 };
 struct FiberCalibrationInput {

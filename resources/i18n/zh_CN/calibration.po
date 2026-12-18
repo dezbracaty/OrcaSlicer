@@ -1,0 +1,418 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_CN\n"
+
+msgid "%1 fiber deposition layers"
+msgstr "%1 个铺纤层"
+
+msgid "%1 fiber test lines"
+msgstr "%1 根纤维试线"
+
+msgid "%1 loops"
+msgstr "%1 个圆环"
+
+msgid "Acceleration values must be greater than speed values"
+msgstr "最小加速度必须大于最大速度。"
+
+msgid "Accelerations"
+msgstr "加速度列表"
+
+msgid "Alternate base and fiber layers"
+msgstr "基材与纤维隔层交替"
+
+msgid "Base material"
+msgstr "基材"
+
+msgid "Calibration flow baseline"
+msgstr "本轮流量基准"
+
+msgid "Calibration material"
+msgstr "校准材料"
+
+msgid "Calibration type"
+msgstr "校准类型"
+
+msgid "Cornering"
+msgstr "转角"
+
+msgid "Cornering units and ranges follow the current firmware and junction deviation configuration."
+msgstr "根据当前固件与 JD 配置显示转角单位和范围。"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "Damping"
+msgstr "阻尼"
+
+msgid "Deposition speed step"
+msgstr "铺纤速度步长"
+
+msgid "Each band uses a fixed return radius and a single closed path per layer. Alternating layers switch between base and fiber."
+msgstr "每档固定回头半径，逐层单笔闭合。隔层开启时主体基材与纤维交替。"
+
+msgid "Each radius is deposited as one independent loop. Numbers mark the radius and arrows point to the landing and closure seam."
+msgstr "每个半径独立铺放一圈。数字标注半径，箭头指向对应的落纤和闭合接缝。"
+
+msgid "Each test line has one 180-degree semicircle. Group spacing is measured between the outer edges of neighboring fiber lines."
+msgstr "每根试线只有一个 180° 半圆。组间距按相邻两档纤维线的外缘计算。"
+
+msgid "End PA"
+msgstr "结束 PA"
+
+msgid "End damping"
+msgstr "结束阻尼"
+
+msgid "End deposition speed"
+msgstr "结束铺纤速度"
+
+msgid "End radius"
+msgstr "结束半径"
+
+msgid "End temperature"
+msgstr "结束温度"
+
+msgid "End value"
+msgstr "结束值"
+
+msgid "Expected comma-separated positive integers: "
+msgstr "请使用整数与英文逗号填写："
+
+msgid "Extruder type"
+msgstr "挤出机类型"
+
+msgid "Fiber Calibration"
+msgstr "纤维丝校准"
+
+msgid "Fiber calibration height exceeds the fiber tool limits"
+msgstr "落点最高位置超过了纤维喷头的可打印高度。"
+
+msgid "Fiber calibration labels must fit entirely on the foundation"
+msgstr "数字标记超出基板，请缩小测试范围或减少档位。"
+
+msgid "Fiber calibration material"
+msgstr "耗材"
+
+msgid "Fiber calibration model does not fit the shared printable area"
+msgstr "校准样件超出两个喷头的共同可打印区域。"
+
+msgid "Fiber calibration needs separate base and fiber tools"
+msgstr "请为基材和纤维选择不同的物理喷头。"
+
+msgid "Fiber calibration requires a flat build plate"
+msgstr "纤维校准需要平面打印盘。"
+
+msgid "Fiber calibration requires a profile that can switch to fiber without a prime tower"
+msgstr "请使用支持无擦嘴塔切换纤维工具的配置。"
+
+msgid "Fiber calibration requires at least two values and a positive step"
+msgstr "步长须大于零，范围内至少需要两个测试值。"
+
+msgid "Fiber calibration samples are too long for the build plate"
+msgstr "试线长度超出打印盘范围。"
+
+msgid "Fiber calibration samples do not fit the build plate"
+msgstr "试线排布超出打印盘容量，请缩小间距或减少试线数量。"
+
+msgid "Fiber calibration values allow at most three decimal places"
+msgstr "参数最多保留三位小数。"
+
+msgid "Fiber closed-loop calibration"
+msgstr "纤维丝闭环对接校准"
+
+msgid "Fiber extra prefeed"
+msgstr "额外出丝量"
+
+msgid "Fiber heater temperature limits: "
+msgstr "纤维喷头温度范围："
+
+msgid "Fiber heater waiting is not verified for this machine"
+msgstr "此机型的纤维加热器等待能力尚未验证。"
+
+msgid "Fiber landing calibration"
+msgstr "落点校准"
+
+msgid "Fiber landing height"
+msgstr "落点高度"
+
+msgid "Fiber landing length"
+msgstr "落点长度"
+
+msgid "Fiber landing parameter"
+msgstr "扫描参数"
+
+msgid "Fiber landing speed"
+msgstr "落点速度"
+
+msgid "Fiber material"
+msgstr "纤维丝"
+
+msgid "Fiber radius group spacing must be non-negative"
+msgstr "组间距须大于或等于零。"
+
+msgid "Fiber temperature calibration"
+msgstr "温度校准"
+
+msgid "Fiber temperature calibration requires descending temperatures and at least two test values"
+msgstr "起始温度须高于结束温度，范围内至少需要两个测试温度。"
+
+msgid "Fiber temperatures and step must be positive integers"
+msgstr "温度和步进须为正整数。"
+
+msgid "Fiber trial spacing"
+msgstr "试线间距"
+
+msgid "Fiber trial spacing must be positive"
+msgstr "试线间距须大于零。"
+
+msgid "Fiber turn pitch must fit both the bend diameter and fiber width"
+msgstr "折返中心距须至少等于最大测试半径的两倍，并能容纳纤维线宽。"
+
+msgid "Fiber turn radius must be positive"
+msgstr "固定转弯半径须大于零。"
+
+msgid "Five-Arm Fiber VFA"
+msgstr "五臂 VFA 铺纤速度校准"
+
+msgid "Fixed bend radius"
+msgstr "固定转弯半径"
+
+msgid "Fixed damping"
+msgstr "固定阻尼"
+
+msgid "Flow Ratio"
+msgstr "流量比例"
+
+msgid "Frequency"
+msgstr "频率"
+
+msgid "High cornering values may cause layer shifts"
+msgstr "较高的转角值可能导致层移。"
+
+msgid "Input Shaping"
+msgstr "输入整形"
+
+msgid "Invalid VFA range"
+msgstr "VFA 范围无效，请核对起始值、结束值与步长。"
+
+msgid "Invalid cornering range"
+msgstr "转角范围无效，请核对起始值与结束值。"
+
+msgid "Invalid damping factor"
+msgstr "固定阻尼无效。"
+
+msgid "Invalid damping range"
+msgstr "阻尼范围无效。"
+
+msgid "Invalid fiber calibration value"
+msgstr "请输入有效的非负数值。"
+
+msgid "Invalid input shaping frequency"
+msgstr "输入整形频率无效。"
+
+msgid "Invalid input shaping frequency range"
+msgstr "输入整形频率范围无效。"
+
+msgid "Invalid numeric calibration input: "
+msgstr "请输入有效数值："
+
+msgid "Invalid pressure advance range"
+msgstr "压力提前范围无效，请核对起始值、结束值与步长。"
+
+msgid "Invalid retraction range"
+msgstr "回抽范围无效，请核对起始值、结束值与步长。"
+
+msgid "Invalid temperature range"
+msgstr "温度范围无效，请核对起始值与结束值。"
+
+msgid "Invalid volumetric speed range"
+msgstr "体积流量范围无效，请核对起始值、结束值与步长。"
+
+msgid "Landing length or speed calibration requires positive height and descent speed"
+msgstr "扫描落点长度或速度时，落点高度和下降速度须大于零。"
+
+msgid "Load the original Orca tolerance model and record the fit observations."
+msgstr "载入 Orca 原版公差模型，无扫描参数；只记录配合观察。"
+
+msgid "Material temperature range"
+msgstr "材料快捷范围"
+
+msgid "Max Volumetric Speed"
+msgstr "最大体积流量"
+
+msgid "Method"
+msgstr "方法"
+
+msgid "Minimum bend radius calibration"
+msgstr "最小转弯半径校准"
+
+msgid "No continuous fiber material is available for calibration"
+msgstr "当前配置没有可校准的连续纤维耗材。"
+
+msgid "Observe X/Y ringing. Apply and save device parameters in device settings."
+msgstr "观察实物 X/Y 方向振纹。设备参数的应用与保存由设备设置处理。"
+
+msgid "Observe corners at different speeds and accelerations. Leave batch lists empty to use the original defaults."
+msgstr "观察不同速度、加速度组合的转角，读取对应 PA 值。批量列表留空时使用原版默认。"
+
+msgid "Observe damping at fixed frequency. Apply and save device parameters in device settings."
+msgstr "在固定频率下观察阻尼变化。设备参数的应用与保存由设备设置处理。"
+
+msgid "Observe stringing at different retraction values."
+msgstr "观察回抽变化时的拉丝情况。"
+
+msgid "Observe the evenly extruded lines and read the corresponding PA value."
+msgstr "观察实物上挤出均匀的线，读取对应 PA 值。"
+
+msgid "Observe the speed range with visible or smooth surface patterns."
+msgstr "记录细纹明显或较平整的速度区间。"
+
+msgid "Observe the top surfaces and select the sample with even lines and a smooth surface."
+msgstr "观察实物顶面，选择线条连接均匀、表面平整的样块。"
+
+msgid "Observe the tower corners and extrusion changes to read PA at the corresponding height."
+msgstr "观察塔上转角与挤出变化，读取对应高度的 PA 值。"
+
+msgid "PA Line"
+msgstr "PA Line"
+
+msgid "PA Pattern"
+msgstr "PA Pattern"
+
+msgid "PA step"
+msgstr "PA 步长"
+
+msgid "Parallel-leg center distance"
+msgstr "折返中心距"
+
+msgid "Pass 1"
+msgstr "Pass 1（粗调）"
+
+msgid "Pass 2"
+msgstr "Pass 2（精调）"
+
+msgid "Pressure Advance"
+msgstr "压力提前"
+
+msgid "Pressure Advance · PA Line"
+msgstr "压力提前 · PA Line"
+
+msgid "Pressure Advance · PA Pattern"
+msgstr "压力提前 · PA Pattern"
+
+msgid "Print numbers"
+msgstr "打印数值"
+
+msgid "Radius group spacing"
+msgstr "组间距"
+
+msgid "Retraction"
+msgstr "回抽"
+
+msgid "Return radius"
+msgstr "回头半径"
+
+msgid "Select a thermoplastic base material and a continuous fiber material"
+msgstr "请选择热塑性基材和连续纤维材料。"
+
+msgid "Select a thermoplastic outer wall material for fiber temperature calibration"
+msgstr "请在当前工艺中选定热塑性外墙耗材作为基材。"
+
+msgid "Shaper type"
+msgstr "整形器类型"
+
+msgid "Speed band height"
+msgstr "每档高度"
+
+msgid "Speeds"
+msgstr "速度列表"
+
+msgid "Start PA"
+msgstr "起始 PA"
+
+msgid "Start damping"
+msgstr "起始阻尼"
+
+msgid "Start deposition speed"
+msgstr "起始铺纤速度"
+
+msgid "Start radius"
+msgstr "起始半径"
+
+msgid "Start temperature"
+msgstr "起始温度"
+
+msgid "Start value"
+msgstr "起始值"
+
+msgid "Step"
+msgstr "步长"
+
+msgid "Supported temperature range: 155-500 C"
+msgstr "支持温度范围为 155–500 ℃，已按原版规则处理输入。"
+
+msgid "Temperature"
+msgstr "温度"
+
+msgid "Temperature input must be unsigned integers"
+msgstr "温度请输入非负整数。"
+
+msgid "Temperature step"
+msgstr "步进"
+
+msgid "Test from high to low temperature. The material shortcut changes the test range only."
+msgstr "从较高温度向较低温度测试；材料快捷范围只改测试温度，不切换材料预设。"
+
+msgid "Test model"
+msgstr "测试模型"
+
+msgid "The step is the original volumetric flow increase per millimeter of tower height."
+msgstr "步长为原版每毫米塔高增加的体积流量系数。"
+
+msgid "Tolerance Test Model"
+msgstr "公差测试模型"
+
+msgid "Top surface pattern"
+msgstr "顶面图案"
+
+msgid "Turn flow calibration"
+msgstr "转弯流量校准"
+
+msgid "Unknown calibration choice: "
+msgstr "请选择有效选项："
+
+msgid "Use a verified radius. 100% is the baseline feed; the multiplier applies to active deposition on the two arcs."
+msgstr "使用已验证的半径。100% 为基准供丝，倍率只在两段圆弧的主动铺丝区生效。"
+
+msgid "Use ascending positive percentages and at least two test values"
+msgstr "供丝倍率须从小到大，起止值和步长均须为正，且至少包含两档。"
+
+msgid "Use descending positive radii and at least two test values"
+msgstr "半径须从大到小，起止值和步长均须为正，且至少包含两档。"
+
+msgid "VFA"
+msgstr "VFA"
+
+msgid "X end frequency"
+msgstr "X 轴结束频率"
+
+msgid "X fixed frequency"
+msgstr "X 轴固定频率"
+
+msgid "X start frequency"
+msgstr "X 轴起始频率"
+
+msgid "Y end frequency"
+msgstr "Y 轴结束频率"
+
+msgid "Y fixed frequency"
+msgstr "Y 轴固定频率"
+
+msgid "Y start frequency"
+msgstr "Y 轴起始频率"
+
+msgid "YOLO (Perfectionist)"
+msgstr "YOLO（Perfectionist）"
+
+msgid "YOLO (Recommended)"
+msgstr "YOLO（推荐）"

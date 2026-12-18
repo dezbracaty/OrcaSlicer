@@ -8,6 +8,71 @@
 #include <iomanip>
 
 namespace libslicer {
+namespace {
+using M = CalibMode;
+struct CalibrationRow {
+    M mode;
+    const char* id;
+    const char* label;
+    const char* group;
+    int menu_order;
+    const char* guidance;
+    const char* guide_slug;
+    const char* sample_label;
+};
+
+constexpr CalibrationRow calibration_rows[] = {
+    {M::Calib_PA_Line, "", "Pressure Advance · PA Line", "", 0, "Observe the evenly extruded lines and read the corresponding PA value.", "pressure_advance_calib", ""},
+    {M::Calib_PA_Pattern, "", "Pressure Advance · PA Pattern", "", 0, "Observe corners at different speeds and accelerations. Leave batch lists empty to use the original defaults.", "pressure_advance_calib", ""},
+    {M::Calib_PA_Tower, "calibration.pa", "Pressure Advance", "", 30, "Observe the tower corners and extrusion changes to read PA at the corresponding height.", "pressure_advance_calib", ""},
+    {M::Calib_Flow_Rate, "calibration.flow", "Flow Ratio", "", 40, "Observe the top surfaces and select the sample with even lines and a smooth surface.", "flow_ratio_calib", ""},
+    {M::Calib_Temp_Tower, "calibration.temperature", "Temperature", "", 10, "Test from high to low temperature. The material shortcut changes the test range only.", "temp_calib", ""},
+    {M::Calib_Vol_speed_Tower, "calibration.volumetric", "Max Volumetric Speed", "", 20, "The step is the original volumetric flow increase per millimeter of tower height.", "volumetric_speed_calib", ""},
+    {M::Calib_VFA_Tower, "calibration.vfa", "VFA", "", 90, "Observe the speed range with visible or smooth surface patterns.", "vfa_calib", ""},
+    {M::Calib_Retraction_tower, "calibration.retraction", "Retraction", "", 50, "Observe stringing at different retraction values.", "retraction_calib", ""},
+    {M::Calib_Input_shaping_freq, "calibration.frequency", "Frequency", "Input Shaping", 70, "Observe X/Y ringing. Apply and save device parameters in device settings.", "input_shaping_calib", ""},
+    {M::Calib_Input_shaping_damp, "calibration.damping", "Damping", "Input Shaping", 80, "Observe damping at fixed frequency. Apply and save device parameters in device settings.", "input_shaping_calib", ""},
+    {M::Calib_Cornering, "calibration.cornering", "Cornering", "", 60, "Cornering units and ranges follow the current firmware and junction deviation configuration.", "cornering_calib", ""},
+    {M::Calib_Tolerance_Model, "calibration.tolerance", "Tolerance Test Model", "", 100, "Load the original Orca tolerance model and record the fit observations.", "calibration_guide", ""},
+    {M::Calib_Fiber_Landing, "calibration.fiber.landing", "Fiber landing calibration", "Fiber Calibration", 110, "", "", "%1 fiber test lines"},
+    {M::Calib_Fiber_Temperature, "calibration.fiber.temperature", "Fiber temperature calibration", "Fiber Calibration", 120, "", "", "%1 fiber test lines"},
+    {M::Calib_Fiber_Turn_Radius, "calibration.fiber.turn_radius", "Minimum bend radius calibration", "Fiber Calibration", 130, "Each test line has one 180-degree semicircle. Group spacing is measured between the outer edges of neighboring fiber lines.", "", "%1 fiber test lines"},
+    {M::Calib_Fiber_Turn_Flow, "calibration.fiber.turn_flow", "Turn flow calibration", "Fiber Calibration", 140, "Use a verified radius. 100% is the baseline feed; the multiplier applies to active deposition on the two arcs.", "", "%1 fiber test lines"},
+    {M::Calib_Fiber_Closed_Loop, "calibration.fiber.closed_loop", "Fiber closed-loop calibration", "Fiber Calibration", 150, "Each radius is deposited as one independent loop. Numbers mark the radius and arrows point to the landing and closure seam.", "", "%1 loops"},
+    {M::Calib_Fiber_VFA, "calibration.fiber.vfa", "Five-Arm Fiber VFA", "Fiber Calibration", 160, "Each band uses a fixed return radius and a single closed path per layer. Alternating layers switch between base and fiber.", "", "%1 fiber deposition layers"},
+};
+}
+
+std::vector<CalibrationEntry> calibration_catalog()
+{
+    std::vector<CalibrationRow> rows;
+    for (const auto& row : calibration_rows)
+        if (*row.id) rows.push_back(row);
+    std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        return a.menu_order < b.menu_order;
+    });
+    std::vector<CalibrationEntry> entries;
+    for (const auto& row : rows)
+        entries.push_back({row.id, row.mode, row.label, row.group, row.guidance, row.guide_slug, row.sample_label});
+    return entries;
+}
+
+CalibrationEntry calibration_entry(CalibMode mode)
+{
+    for (const auto& row : calibration_rows)
+        if (row.mode == mode)
+            return {row.id, row.mode, row.label, row.group, row.guidance, row.guide_slug, row.sample_label};
+    throw std::invalid_argument("Unknown calibration mode");
+}
+
+std::vector<CalibMode> registered_calibration_modes()
+{
+    std::vector<CalibMode> modes;
+    for (const auto& row : calibration_rows)
+        modes.push_back(row.mode);
+    return modes;
+}
+
 // Keep public names and ordinals aligned with the original core enum.
 static_assert(static_cast<int>(CalibMode::Calib_None) == static_cast<int>(Slic3r::CalibMode::Calib_None));
 static_assert(static_cast<int>(CalibMode::Calib_PA_Line) == static_cast<int>(Slic3r::CalibMode::Calib_PA_Line));
@@ -302,7 +367,7 @@ void refresh_parameters(CalibrationParameters& p)
         auto& slots = field(p, "flow_filament_slot").enum_items;
         slots.clear();
         const auto count = config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->values.size();
-        for (std::size_t i = 0; i < count; ++i) slots.push_back({std::to_string(i), "Material slot " + std::to_string(i + 1)});
+        for (std::size_t i = 0; i < count; ++i) slots.push_back({std::to_string(i), calibration_material_label(config, i)});
         auto& baseline = field(p, "flow_baseline_ratio").value;
         baseline.clear();
         const int slot = choice(p, "flow_filament_slot");

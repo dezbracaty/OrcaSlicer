@@ -594,6 +594,37 @@ const libslicer::SettingItem& parameter(const libslicer::CalibrationParameters& 
 }
 }
 
+TEST_CASE("calibration catalog preserves action IDs and execution mode order", "[calibration-parameters]")
+{
+    using M = libslicer::CalibMode;
+    const std::vector<M> expected_modes = {
+        M::Calib_PA_Line, M::Calib_PA_Pattern, M::Calib_PA_Tower, M::Calib_Flow_Rate,
+        M::Calib_Temp_Tower, M::Calib_Vol_speed_Tower, M::Calib_VFA_Tower,
+        M::Calib_Retraction_tower, M::Calib_Input_shaping_freq, M::Calib_Input_shaping_damp,
+        M::Calib_Cornering, M::Calib_Tolerance_Model, M::Calib_Fiber_Landing,
+        M::Calib_Fiber_Temperature, M::Calib_Fiber_Turn_Radius, M::Calib_Fiber_Turn_Flow,
+        M::Calib_Fiber_Closed_Loop, M::Calib_Fiber_VFA};
+    auto library = open_library();
+    CHECK(library->calibration_modes() == expected_modes);
+
+    const std::vector<std::string> expected_ids = {
+        "calibration.temperature", "calibration.volumetric", "calibration.pa",
+        "calibration.flow", "calibration.retraction", "calibration.cornering",
+        "calibration.frequency", "calibration.damping", "calibration.vfa",
+        "calibration.tolerance", "calibration.fiber.landing", "calibration.fiber.temperature",
+        "calibration.fiber.turn_radius", "calibration.fiber.turn_flow",
+        "calibration.fiber.closed_loop", "calibration.fiber.vfa"};
+    const auto catalog = libslicer::calibration_catalog();
+    REQUIRE(catalog.size() == expected_ids.size());
+    for (std::size_t i = 0; i < catalog.size(); ++i) {
+        CHECK(catalog[i].id == expected_ids[i]);
+        CHECK_FALSE(catalog[i].label.empty());
+        CHECK(libslicer::calibration_entry(catalog[i].initial_mode).id == catalog[i].id);
+    }
+    CHECK(catalog[2].initial_mode == M::Calib_PA_Tower);
+    CHECK(libslicer::FiberVfaSweep{}.band_height_mm == 1.0);
+}
+
 TEST_CASE("calibration forms expose original defaults and firmware options without a GUI", "[calibration-parameters]")
 {
     using M = libslicer::CalibMode;

@@ -2392,6 +2392,13 @@ std::shared_ptr<ToolpathPreview> make_toolpath_preview(
 
 } // namespace
 
+std::string calibration_material_label(const Slic3r::DynamicPrintConfig& config, std::size_t index)
+{
+    const auto slots = project_filament_slots(config, config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->values.size());
+    const auto& slot = slots.at(index);
+    return std::to_string(index + 1) + " · " + slot.preset_name + " · " + slot.physical_tool_name;
+}
+
 PlaneCutResult cut_mesh_with_plane(const PlaneCutRequest& request)
 {
     PlaneCutResult result;
@@ -5641,24 +5648,7 @@ SliceResult Library::slice(const SliceRequest& request, const SliceCallbacks& ca
 
 std::vector<CalibMode> Library::calibration_modes() const
 {
-    return {libslicer::CalibMode::Calib_PA_Line,
-            libslicer::CalibMode::Calib_PA_Pattern,
-            libslicer::CalibMode::Calib_PA_Tower,
-            libslicer::CalibMode::Calib_Flow_Rate,
-            libslicer::CalibMode::Calib_Temp_Tower,
-            libslicer::CalibMode::Calib_Vol_speed_Tower,
-            libslicer::CalibMode::Calib_VFA_Tower,
-            libslicer::CalibMode::Calib_Retraction_tower,
-            libslicer::CalibMode::Calib_Input_shaping_freq,
-            libslicer::CalibMode::Calib_Input_shaping_damp,
-            libslicer::CalibMode::Calib_Cornering,
-            libslicer::CalibMode::Calib_Tolerance_Model,
-            libslicer::CalibMode::Calib_Fiber_Landing,
-            libslicer::CalibMode::Calib_Fiber_Temperature,
-            libslicer::CalibMode::Calib_Fiber_Turn_Radius,
-            libslicer::CalibMode::Calib_Fiber_Turn_Flow,
-            libslicer::CalibMode::Calib_Fiber_Closed_Loop,
-            libslicer::CalibMode::Calib_Fiber_VFA};
+    return registered_calibration_modes();
 }
 
 CalibrationPrepareResult Library::prepare_calibration(const CalibrationRequest& request, const SliceCallbacks& callbacks) const

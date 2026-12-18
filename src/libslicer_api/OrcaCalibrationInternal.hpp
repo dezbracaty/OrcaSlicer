@@ -5,6 +5,8 @@
 #include "libslic3r/ContinuousFiber/FiberCalibrationPlan.hpp"
 
 namespace libslicer {
+std::vector<CalibMode> registered_calibration_modes();
+std::string calibration_material_label(const Slic3r::DynamicPrintConfig&, std::size_t);
 class CalibrationTask::Impl
 {
 public:

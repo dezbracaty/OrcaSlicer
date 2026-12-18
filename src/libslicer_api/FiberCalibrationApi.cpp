@@ -793,7 +793,7 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
     const auto material_field = [&](const char* key, const char* label, const char* process) {
         auto& f = add(key, label, "", SettingType::Enum);
         for (std::size_t i = 0; i < materials.size(); ++i)
-            if (materials[i] == process) f.enum_items.push_back({std::to_string(i), std::to_string(i + 1)});
+            if (materials[i] == process) f.enum_items.push_back({std::to_string(i), calibration_material_label(config, i)});
         if (!f.enum_items.empty()) f.value = f.default_value = f.enum_items.front().value;
         f.enabled = f.enum_items.size() > 1;
     };
@@ -804,12 +804,19 @@ CalibrationParameters parameters(CalibMode mode, const ConfigSnapshot& snapshot,
         material_field("fiber_filament_slot", temperature ? "Fiber calibration material" : "Fiber material", "continuous_fiber");
     }
     if (vfa) {
-        add("radius", "Return radius", "3", SettingType::Float, "mm");
-        add("alternate_layers", "Alternate base and fiber layers", "1", SettingType::Boolean);
-        add("start", "Start deposition speed", "6", SettingType::Float, "mm/s");
-        add("end", "End deposition speed", "14", SettingType::Float, "mm/s");
-        add("step", "Deposition speed step", "2", SettingType::Float, "mm/s");
-        add("band_height", "Speed band height", "1", SettingType::Float, "mm");
+        const FiberVfaSweep defaults;
+        const auto number = [](double value) {
+            std::ostringstream text;
+            text.imbue(std::locale::classic());
+            text << value;
+            return text.str();
+        };
+        add("radius", "Return radius", number(defaults.radius_mm), SettingType::Float, "mm");
+        add("alternate_layers", "Alternate base and fiber layers", defaults.alternate_layers ? "1" : "0", SettingType::Boolean);
+        add("start", "Start deposition speed", number(defaults.start_speed_mm_s), SettingType::Float, "mm/s");
+        add("end", "End deposition speed", number(defaults.end_speed_mm_s), SettingType::Float, "mm/s");
+        add("step", "Deposition speed step", number(defaults.step_speed_mm_s), SettingType::Float, "mm/s");
+        add("band_height", "Speed band height", number(defaults.band_height_mm), SettingType::Float, "mm");
     } else if (loop) {
         add("start", "Start radius", default_loop_range[0], SettingType::Float, "mm");
         add("end", "End radius", default_loop_range[1], SettingType::Float, "mm");
