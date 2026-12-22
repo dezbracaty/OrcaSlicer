@@ -638,7 +638,7 @@ struct ProjectPart {
     std::array<double,16> local_transform{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
     int default_filament_slot{0};
     bool explicit_filament_binding{false};
-    bool inherit_project_filament{false}; // GPlatform project-default vs object-default binding.
+    bool inherit_project_filament{false}; // GeoPlatform project-default vs object-default binding.
     std::shared_ptr<const ProjectMesh> mesh;
     ProjectSettings settings;
     SliceFacetLabels material_facets, support_facets, seam_facets, fuzzy_skin_facets;

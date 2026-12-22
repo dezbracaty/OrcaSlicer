@@ -274,7 +274,7 @@ else() # NONE
     message(STATUS "⬇️  开始下载 TBB ${TBB_VERSION}...")
     message(STATUS "   URL: ${TBB_URL}")
 
-    gplatform_download(
+    geoplatform_download(
         ${TBB_URL}
         ${TBB_ZIP_FILE}
         EXPECTED_HASH ${TBB_URL_HASH}

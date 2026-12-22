@@ -320,7 +320,7 @@ regression inputs.
 
 ## Manual calibration API
 
-本文对应 `include/libslicer/Calibration.hpp`、`Library.hpp` 及 GPlatform App 的 `SlicingBackend.hpp`，用于调用方接入。
+本文对应 `include/libslicer/Calibration.hpp`、`Library.hpp` 及 GeoPlatform App 的 `SlicingBackend.hpp`，用于调用方接入。
 
 ### 范围与命名
 
@@ -646,7 +646,7 @@ libslicer::SliceResult sliceCalibration(
     const libslicer::CalibrationOutputOptions& = {}, const libslicer::SliceCallbacks& = {}) const;
 ```
 
-通过 `GPlatform::SlicingBackend::instance()` 调用。其行为与 SDK 相同，另有以下约定：
+通过 `GeoPlatform::SlicingBackend::instance()` 调用。其行为与 SDK 相同，另有以下约定：
 
 - SDK 的 `request.config` 必须有效；App 包装允许不填，此时在同一工作队列内读取活动配置。没有活动配置仍会失败。
 - 所有调用在现有单切片工作线程执行；包装方法同步等待结果。界面应通过应用已有任务调度发起，避免直接阻塞 GUI 事件处理。

@@ -263,7 +263,7 @@ else() # NONE
     message(STATUS "⬇️  开始下载 Cereal ${CEREAL_VERSION}...")
     message(STATUS "   URL: ${CEREAL_URL}")
 
-    gplatform_download(
+    geoplatform_download(
         ${CEREAL_URL}
         ${CEREAL_ZIP_FILE}
         EXPECTED_HASH ${CEREAL_URL_HASH}
