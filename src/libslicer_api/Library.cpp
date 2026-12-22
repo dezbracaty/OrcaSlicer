@@ -289,13 +289,28 @@ std::string renderable_texture_path(const fs::path& resource_root,
     return resource.empty() ? std::string{} : path.lexically_normal().string();
 }
 
+// Orca includes this source name in project-local preset IDs saved in 3MF.
+constexpr auto active_project_preset_source = "GPlatform active project.3mf";
+
+std::string preset_display_name(const Slic3r::Preset& preset)
+{
+    const auto source_suffix = preset.name.rfind('(');
+    if (preset.type == Slic3r::Preset::TYPE_FILAMENT &&
+        preset.is_project_embedded && preset.is_external &&
+        preset.file == active_project_preset_source && source_suffix != std::string::npos &&
+        preset.name.compare(source_suffix, std::string::npos, "(GPlatform active project.3mf)") == 0) {
+        return preset.name.substr(0, source_suffix) + "(GeoPlatform active project.3mf)";
+    }
+    return preset.name;
+}
+
 std::vector<PresetOption> compatible_presets(const Slic3r::PresetCollection& presets,
                                              const std::string& selected)
 {
     std::vector<PresetOption> result;
     for (const Slic3r::Preset& preset : presets) {
         if (preset.is_visible && preset.is_compatible) {
-            result.push_back({preset.name, preset.name, preset.name == selected});
+            result.push_back({preset.name, preset_display_name(preset), preset.name == selected});
         }
     }
     return result;
@@ -2833,9 +2848,6 @@ ProjectMachine describe_project_machine(const Slic3r::DynamicPrintConfig& config
     }
     machine.model.variants.push_back(v);return machine;
 }
-// Orca includes this source name in project-local preset IDs saved in 3MF.
-constexpr auto active_project_preset_source = "GPlatform active project.3mf";
-
 void mark_full_config_authoritative(Slic3r::DynamicPrintConfig& config) {
     const auto count=serialized_option_values(config,"filament_colour").size();
     std::vector<std::string> dirty(count+2,Slic3r::escape_strings_cstyle(Slic3r::Preset::filament_options()));
@@ -5141,9 +5153,8 @@ std::optional<ActiveConfigView> Library::active_config() const
             impl_->restored_config(*impl_->active, config, SettingGroup::Filament, index),
             view.filament_slots.size(), index));
         slot.preset_modified = !view.modified_filament_keys.back().empty();
-        const auto preset=std::find_if(view.compatible_filaments.begin(),view.compatible_filaments.end(),
-            [&slot](const PresetOption& option){return option.id==slot.preset_id;});
-        slot.preset_name=preset==view.compatible_filaments.end()?slot.preset_id:preset->name;
+        // The slot descriptor is also stored in the document DB.
+        slot.preset_name=slot.preset_id;
         view.selection.filament_physical_tools.push_back(unsigned(slot.physical_tool_index));
         const auto tools = tool_config(config);
         for (const auto& option : view.compatible_filaments) {
