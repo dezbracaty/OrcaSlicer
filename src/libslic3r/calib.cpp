@@ -241,9 +241,9 @@ std::string CalibPressureAdvance::draw_line(
     GCodeWriter &writer, Vec2d to_pt, double line_width, double layer_height, double speed, const std::string &comment)
 {
     const double e_per_mm = CalibPressureAdvance::e_per_mm(line_width, layer_height,
-                                                           m_config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0),
-                                                           m_config.option<ConfigOptionFloats>("filament_diameter")->get_at(0),
-                                                           m_config.option<ConfigOptionFloatsNullable>("filament_flow_ratio")->get_at(0));
+                                                           m_config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(writer.filament()->extruder_id()),
+                                                           m_config.option<ConfigOptionFloats>("filament_diameter")->get_at(writer.filament()->id()),
+                                                           m_config.option<ConfigOptionFloatsNullable>("filament_flow_ratio")->get_at(writer.filament()->id()));
 
     const double length = get_distance(Vec2d(m_last_pos.x(), m_last_pos.y()), to_pt);
     auto         dE     = e_per_mm * length;
@@ -442,7 +442,8 @@ std::string CalibPressureAdvance::draw_box(GCodeWriter &writer, double min_x, do
     return gcode.str();
 }
 CalibPressureAdvanceLine::CalibPressureAdvanceLine(GCode* gcodegen)
-    : CalibPressureAdvance(gcodegen->config()), mp_gcodegen(gcodegen), m_nozzle_diameter(gcodegen->config().nozzle_diameter.get_at(0))
+    : CalibPressureAdvance(gcodegen->config()), mp_gcodegen(gcodegen),
+      m_nozzle_diameter(gcodegen->config().nozzle_diameter.get_at(gcodegen->writer().filament()->extruder_id()))
 {
     m_line_width        = m_nozzle_diameter < 0.51 ? m_nozzle_diameter * 1.5 : m_nozzle_diameter * 1.05;
     m_height_layer      = gcodegen->config().initial_layer_print_height;
@@ -476,8 +477,8 @@ std::string CalibPressureAdvanceLine::print_pa_lines(double start_x, double star
     auto       &writer = mp_gcodegen->writer();
     const auto &config = mp_gcodegen->config();
 
-    const auto filament_diameter = config.filament_diameter.get_at(0);
-    const auto print_flow_ratio  = config.print_flow_ratio;
+    const auto filament_diameter = config.filament_diameter.get_at(writer.filament()->id());
+    const auto print_flow_ratio  = config.print_flow_ratio * config.filament_flow_ratio.get_at(writer.filament()->id());
     const auto z_offset          = config.z_offset;
 
     const double e_per_mm        = CalibPressureAdvance::e_per_mm(m_line_width, m_height_layer, m_nozzle_diameter, filament_diameter,
@@ -494,14 +495,14 @@ std::string CalibPressureAdvanceLine::print_pa_lines(double start_x, double star
     double y_pos = start_y;
 
     // prime line
-    gcode << writer.set_pressure_advance(0.0);
+    gcode << writer.set_pressure_advance(0.0, true);
     auto prime_x = start_x;
     gcode << move_to(Vec2d(prime_x, y_pos + (num) * m_space_y), writer);
     gcode << writer.set_speed(slow);
     gcode << writer.extrude_to_xy(Vec2d(prime_x, y_pos), e_per_mm * m_space_y * num * 1.2);
 
     for (int i = 0; i < num; ++i) {
-        gcode << writer.set_pressure_advance(start_pa + i * step_pa);
+        gcode << writer.set_pressure_advance(start_pa + i * step_pa, true);
         gcode << move_to(Vec2d(start_x, y_pos + i * m_space_y), writer);
         gcode << writer.set_speed(slow);
         gcode << writer.extrude_to_xy(Vec2d(start_x + m_length_short, y_pos + i * m_space_y), e_per_mm * m_length_short);
@@ -513,11 +514,11 @@ std::string CalibPressureAdvanceLine::print_pa_lines(double start_x, double star
 
         if (i == 0) {
             // Print extra anchor line
-            gcode << writer.set_pressure_advance(0.0);
+            gcode << writer.set_pressure_advance(0.0, true);
             gcode << writer.extrude_to_xy(Vec2d(start_x + m_length_short + m_length_long + m_length_short, y_pos + (num) * m_space_y), e_per_mm * m_space_y * num * 1.2);
         }
     }
-    gcode << writer.set_pressure_advance(0.0);
+    gcode << writer.set_pressure_advance(0.0, true);
 
     if (m_draw_numbers) {
 
@@ -566,8 +567,8 @@ Vec3d CalibPressureAdvancePattern::handle_pos_offset() const
 
 double CalibPressureAdvancePattern::flow_val() const
 {
-    double flow_mult = m_config.option<ConfigOptionFloats>("filament_flow_ratio")->get_at(0);
-    double nozzle_diameter = m_config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0);
+    double flow_mult = m_config.option<ConfigOptionFloatsNullable>("filament_flow_ratio")->get_at(m_params.extruder_id);
+    double nozzle_diameter = m_config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(logical_extruder());
     double line_width = m_config.get_abs_value("line_width", nozzle_diameter);
     if (line_width <= 0.) line_width = Flow::auto_extrusion_width(frPerimeter, nozzle_diameter);
     double layer_height = m_config.get_abs_value("layer_height");
@@ -589,7 +590,7 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
 
     gcode << move_to(Vec2d(m_starting_point.x(), m_starting_point.y()), m_writer, "Move to start XY position");
     gcode << m_writer.travel_to_z(height_first_layer() + height_z_offset(), "Move to start Z position");
-    gcode << m_writer.set_pressure_advance(m_params.start);
+    gcode << m_writer.set_pressure_advance(m_params.start, true);
 
     const DrawBoxOptArgs default_box_opt_args(wall_count(), height_first_layer(), line_width_first_layer(),
                                               speed_adjust(speed_first_layer()));
@@ -608,7 +609,7 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
     std::vector<CustomGCode::Item> gcode_items;
     const int                      num_patterns = get_num_patterns(); // "cache" for use in loops
 
-    const double zhop_config_value = m_config.option<ConfigOptionFloats>("z_hop")->get_at(0);
+    const double zhop_config_value = m_config.option<ConfigOptionFloats>("z_hop")->get_at(m_params.extruder_id);
     const auto accel = accel_perimeter();
 
     // draw pressure advance pattern
@@ -635,12 +636,12 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
         if (i == 1) {
             m_number_len = max_numbering_length();
 
-            gcode << m_writer.set_pressure_advance(m_params.start);
+            gcode << m_writer.set_pressure_advance(m_params.start, true);
 
             double number_e_per_mm = e_per_mm(line_width(), height_layer(),
-                                              m_config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0),
-                                              m_config.option<ConfigOptionFloats>("filament_diameter")->get_at(0),
-                                              m_config.option<ConfigOptionFloats>("filament_flow_ratio")->get_at(0));
+                                              m_config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(logical_extruder()),
+                                              m_config.option<ConfigOptionFloats>("filament_diameter")->get_at(m_params.extruder_id),
+                                              m_config.option<ConfigOptionFloatsNullable>("filament_flow_ratio")->get_at(m_params.extruder_id));
 
             // glyph on every other line
             for (int j = 0; j < num_patterns; j += 2) {
@@ -691,7 +692,7 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
 
         for (int j = 0; j < num_patterns; ++j) {
             // increment pressure advance
-            gcode << m_writer.set_pressure_advance(m_params.start + (j * m_params.step));
+            gcode << m_writer.set_pressure_advance(m_params.start + (j * m_params.step), true);
 
             for (int k = 0; k < wall_count(); ++k) {
                 to_x += std::cos(to_radians(m_corner_angle) / 2) * side_length;
@@ -729,7 +730,7 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
         }
     }
 
-    gcode << m_writer.set_pressure_advance(m_params.start);
+    gcode << m_writer.set_pressure_advance(m_params.start, true);
     gcode << "; end pressure advance pattern for layer\n";
 
     CustomGCode::Item item;
@@ -758,8 +759,7 @@ Vec3d CalibPressureAdvancePattern::get_start_offset()
 
 double CalibPressureAdvancePattern::line_width() const
 {
-    // TODO: FIXME: find out current filament/extruder?
-    const double nozzle_diameter = m_config.opt_float("nozzle_diameter", 0);
+    const double nozzle_diameter = m_config.opt_float("nozzle_diameter", logical_extruder());
     const double width           = m_config.get_abs_value("line_width", nozzle_diameter);
     if (width <= 0.)
         return Flow::auto_extrusion_width(frExternalPerimeter, nozzle_diameter);
@@ -800,9 +800,9 @@ void CalibPressureAdvancePattern::_refresh_writer(bool is_bbl_machine, const Mod
     m_writer.set_xy_offset(origin(0), origin(1));
     m_writer.set_is_bbl_machine(is_bbl_machine);
 
-    const unsigned int extruder_id = object.volumes.front()->extruder_id();
-    m_writer.set_extruders({extruder_id});
-    m_writer.set_extruder(extruder_id);
+    const unsigned int filament_id = unsigned(m_params.extruder_id);
+    m_writer.set_extruders({filament_id});
+    m_writer.set_extruder(filament_id);
 }
 
 double CalibPressureAdvancePattern::object_size_x() const

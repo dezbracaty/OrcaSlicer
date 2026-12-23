@@ -8,6 +8,19 @@ void Plater::calib_pa(const Calib_Params& params)
     auto printer_config = &m_presets.printers.get_edited_preset().config;
     print_config->set_key_value("overhang_reverse", new ConfigOptionBool(false));
     print_config->set_key_value("precise_z_height", new ConfigOptionBool(false));
+    // PA calibrates thermoplastic extrusion. Disable reinforcement on the
+    // private process preset after loading the selected printing configuration.
+    print_config->set_key_value("generate_reinforced_perimeters", new ConfigOptionBool(false));
+    print_config->set_key_value("generate_reinforced_infills", new ConfigOptionBool(false));
+    const auto target = resolve_pa_target(m_presets.full_config(), std::size_t(params.extruder_id));
+    const int material = int(target.material_slot + 1);
+    for (const char* key : {"outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+                           "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id",
+                           "support_filament", "support_interface_filament"})
+        print_config->set_key_value(key, new ConfigOptionInt(material));
+    print_config->set_key_value("enable_support", new ConfigOptionBool(false));
+    print_config->set_key_value("enable_prime_tower", new ConfigOptionBool(false));
+    m_presets.project_config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
     switch (params.mode) {
         case CalibMode::Calib_PA_Line:
@@ -21,6 +34,7 @@ void Plater::calib_pa(const Calib_Params& params)
             break;
         default: break;
     }
+    bind_calibration_model(target.material_slot);
     m_print.set_calib_params(params);
 }
 
@@ -31,8 +45,9 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
     /* Set common parameters */
     auto printer_config = &m_presets.printers.get_edited_preset().config;
     DynamicPrintConfig& print_config = m_presets.prints.get_edited_preset().config;
-    auto filament_config = &m_presets.filaments.get_edited_preset().config;
-    double nozzle_diameter = printer_config->option<ConfigOptionFloats>("nozzle_diameter")->get_at(0);
+    const auto target = resolve_pa_target(m_presets.full_config(), std::size_t(params.extruder_id));
+    auto filament_config = &m_presets.filaments.find_preset(m_presets.filament_presets.at(target.material_slot), true)->config;
+    double nozzle_diameter = m_presets.full_config().option<ConfigOptionFloats>("nozzle_diameter")->get_at(target.logical_extruder);
     filament_config->set_key_value("filament_retract_when_changing_layer", new ConfigOptionBoolsNullable{false});
     filament_config->set_key_value("filament_wipe", new ConfigOptionBoolsNullable{false});
     printer_config->set_key_value("wipe", new ConfigOptionBools{false});
@@ -112,7 +127,7 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
         double speed = CalibPressureAdvance::find_optimal_PA_speed(
             m_presets.full_config(),
             print_config.get_abs_value("line_width", nozzle_diameter),
-            print_config.get_abs_value("layer_height"), 0, 0);
+            print_config.get_abs_value("layer_height"), target.logical_extruder, target.material_slot);
         print_config.set_key_value("outer_wall_speed", new ConfigOptionFloat(speed));
 
         speeds.assign({speed});
@@ -133,6 +148,7 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
 
     // add "handle" cube
     load_generic_subobject();
+    bind_calibration_model(target.material_slot);
     auto *cube = model().objects[0];
 
     CalibPressureAdvancePattern pa_pattern(
@@ -276,10 +292,10 @@ void Plater::_calib_pa_tower(const Calib_Params& params) {
     add_model(false, Slic3r::resources_dir() + "/calib/pressure_advance/tower_with_seam.drc");
 
     auto& print_config = m_presets.prints.get_edited_preset().config;
-    auto printer_config = &m_presets.printers.get_edited_preset().config;
-    auto filament_config = &m_presets.filaments.get_edited_preset().config;
+    const auto target = resolve_pa_target(m_presets.full_config(), std::size_t(params.extruder_id));
+    auto filament_config = &m_presets.filaments.find_preset(m_presets.filament_presets.at(target.material_slot), true)->config;
 
-    const double nozzle_diameter = printer_config->option<ConfigOptionFloats>("nozzle_diameter")->get_at(0);
+    const double nozzle_diameter = m_presets.full_config().option<ConfigOptionFloats>("nozzle_diameter")->get_at(target.logical_extruder);
 
     print_config.set_key_value("enable_wrapping_detection", new ConfigOptionBool(false));
     filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats{ 1.0f });
@@ -291,7 +307,7 @@ void Plater::_calib_pa_tower(const Calib_Params& params) {
     auto full_config = m_presets.full_config();
     auto wall_speed = CalibPressureAdvance::find_optimal_PA_speed(
         full_config, full_config.get_abs_value("line_width", nozzle_diameter),
-        full_config.get_abs_value("layer_height"), 0, 0);
+        full_config.get_abs_value("layer_height"), target.logical_extruder, target.material_slot);
     obj_cfg.set_key_value("outer_wall_speed", new ConfigOptionFloat(wall_speed));
     obj_cfg.set_key_value("inner_wall_speed", new ConfigOptionFloat(wall_speed));
     obj_cfg.set_key_value("seam_position", new ConfigOptionEnum<SeamPosition>(spRear));
@@ -447,7 +463,7 @@ void Plater::calib_flowrate(bool is_linear, int pass, InfillPattern pattern) {
                       (boost::filesystem::path(Slic3r::resources_dir()) / "calib" / "filament_flow" / "flowrate-test-pass2.3mf").string());
     }
 
-    bind_flow_model();
+    bind_calibration_model(m_flow_target.slot);
     // ORCA: pass the pattern
     adjust_settings_for_flowrate_calib(model().objects, is_linear, pass, pattern);
     auto printer_config = &m_presets.printers.get_edited_preset().config;

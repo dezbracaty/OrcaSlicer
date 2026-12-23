@@ -526,7 +526,7 @@ std::string GCodeWriter::set_junction_deviation(double junction_deviation){
     return gcode.str();
 }
 
-std::string GCodeWriter::set_pressure_advance(double pa) const
+std::string GCodeWriter::set_pressure_advance(double pa, bool calibration_tool) const
 {
     std::ostringstream gcode;
     if (pa < 0)
@@ -538,8 +538,11 @@ std::string GCodeWriter::set_pressure_advance(double pa) const
     else{
         if (FLAVOR_IS(gcfKlipper))
             gcode << "SET_PRESSURE_ADVANCE ADVANCE=" << std::setprecision(4) << pa << "; Override pressure advance value\n";
-        else if(FLAVOR_IS(gcfRepRapFirmware))
-            gcode << ("M572 D0 S") << std::setprecision(4) << pa << "; Override pressure advance value\n";
+        else if(FLAVOR_IS(gcfRepRapFirmware)) {
+            const int drive = calibration_tool && filament()
+                ? config.physical_extruder_map.get_at(filament()->extruder_id()) : 0;
+            gcode << "M572 D" << drive << " S" << std::setprecision(4) << pa << "; Override pressure advance value\n";
+        }
         else if (FLAVOR_IS(gcfRepetier))
             // Repetier M233: X is quadratic (K), Y is linear (L).
             // Applying the value to both parameters simultaneously.

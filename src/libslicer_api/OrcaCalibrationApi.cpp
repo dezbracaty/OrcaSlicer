@@ -140,7 +140,7 @@ Calib_Params dialog_parameters(const CalibrationRequest& request, const DynamicP
     switch (request.mode) {
     case libslicer::CalibMode::Calib_PA_Line:
     case libslicer::CalibMode::Calib_PA_Pattern:
-    case libslicer::CalibMode::Calib_PA_Tower:
+    case libslicer::CalibMode::Calib_PA_Tower: {
         // calib_dlg.cpp: PA_Calibration_Dlg::on_start, including the original
         // EPSILON-based minimum step and acceleration/speed input guard.
         check(!(p.start < 0 || p.step < 10 * EPSILON || p.end < p.start + p.step), "Invalid pressure advance range");
@@ -150,7 +150,14 @@ Calib_Params dialog_parameters(const CalibrationRequest& request, const DynamicP
         p.mode = request.mode == libslicer::CalibMode::Calib_PA_Line    ? Slic3r::CalibMode::Calib_PA_Line :
                  request.mode == libslicer::CalibMode::Calib_PA_Pattern ? Slic3r::CalibMode::Calib_PA_Pattern :
                                                                           Slic3r::CalibMode::Calib_PA_Tower;
+        const auto target = resolve_pa_target(config, request.pa_target
+            ? std::optional<std::size_t>(request.pa_target->material_slot) : std::nullopt);
+        if (request.pa_target && (target.logical_extruder != request.pa_target->logical_extruder ||
+                                  target.physical_tool != request.pa_target->physical_tool))
+            throw std::invalid_argument("Pressure advance material tool mapping changed");
+        p.extruder_id = int(target.material_slot);
         break;
+    }
     case libslicer::CalibMode::Calib_Temp_Tower:
         check(p.start >= 0 && p.end >= 0 && std::floor(p.start) == p.start && std::floor(p.end) == p.end,
               "Temperature input must be unsigned integers");
@@ -357,7 +364,19 @@ void refresh_parameters(CalibrationParameters& p)
         auto& f = field(p, key); f.visible = true; f.enabled = enabled; f.read_only = !enabled;
     };
     if (pa) {
-        for (const char* key : {"extruder_type", "pa_method", "print_numbers"}) show(key);
+        for (const char* key : {"pa_filament_slot", "extruder_type", "pa_method", "print_numbers"}) show(key);
+        auto& material = field(p, "pa_filament_slot");
+        material.enum_items.clear();
+        const auto count = config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->size();
+        for (std::size_t i = 0; i < count; ++i) {
+            try {
+                orca::resolve_pa_target(config, i);
+                material.enum_items.push_back({std::to_string(i), calibration_material_label(config, i, true)});
+            } catch (const std::invalid_argument&) { /* Not a usable thermoplastic slot. */ }
+        }
+        if (material.value.empty() && !material.enum_items.empty())
+            material.value = material.enum_items.front().value;
+        material.read_only = material.enum_items.size() <= 1;
         auto& print = field(p, "print_numbers");
         print.enabled = p.mode == CalibMode::Calib_PA_Line; print.read_only = !print.enabled;
         if (!print.enabled) print.value = p.mode == CalibMode::Calib_PA_Pattern ? "1" : "0";
@@ -447,6 +466,7 @@ CalibrationParameters calibration_parameters(CalibMode mode, const ConfigSnapsho
     const auto enumeration = [&](const char* key, const char* v, const char* label, std::vector<EnumItem> choices) {
         add(key, v, label, SettingType::Enum); p.fields.back().enum_items = std::move(choices);
     };
+    if (is_pa(mode)) enumeration("pa_filament_slot", "", "Calibration filament", {});
     enumeration("extruder_type", "0", "Extruder type", {{"0", "DDE"}, {"1", "Bowden"}});
     enumeration("pa_method", mode == CalibMode::Calib_PA_Line ? "1" : mode == CalibMode::Calib_PA_Pattern ? "2" : "0", "Method",
         {{"0", "PA Tower"}, {"1", "PA Line"}, {"2", "PA Pattern"}});
@@ -606,6 +626,12 @@ CalibrationValidationResult validate_calibration_parameters(const CalibrationPar
             r.flow_filament_slot = std::size_t(slot);
         }
         const auto config = parameter_config(p.config);
+        if (is_pa(p.mode)) {
+            option_key = "pa_filament_slot";
+            const int slot = choice(p, "pa_filament_slot");
+            if (slot < 0) throw std::invalid_argument("Choose a valid PA calibration material");
+            r.pa_target = orca::resolve_pa_target(config, std::size_t(slot));
+        }
         option_key.clear();
         // Keep all mode-specific bounds and firmware rules in the existing
         // source adapter used by Library::prepare_calibration.

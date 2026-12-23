@@ -317,14 +317,14 @@ protected:
     double accel_perimeter() const { return m_config.option<ConfigOptionFloat>("outer_wall_acceleration")->value; }
     double line_width_first_layer() const
     {
-        // TODO: FIXME: find out current filament/extruder?
-        const double nozzle_diameter = m_config.opt_float("nozzle_diameter", 0);
+        const double nozzle_diameter = m_config.opt_float("nozzle_diameter", logical_extruder());
         return m_config.get_abs_value("initial_layer_line_width", nozzle_diameter);
     };
     double line_width() const;
     int    wall_count() const { return m_config.option<ConfigOptionInt>("wall_loops")->value; };
 
 private:
+    int logical_extruder() const { return m_config.option<ConfigOptionInts>("filament_map")->get_at(m_params.extruder_id) - 1; }
     void refresh_setup(const DynamicPrintConfig &config, bool is_bbl_machine, const ModelObject &object, const Vec3d &origin);
     void _refresh_starting_point(const ModelObject &object);
     void _refresh_writer(bool is_bbl_machine, const ModelObject &object, const Vec3d &origin);

@@ -6,7 +6,7 @@
 
 namespace libslicer {
 std::vector<CalibMode> registered_calibration_modes();
-std::string calibration_material_label(const Slic3r::DynamicPrintConfig&, std::size_t);
+std::string calibration_material_label(const Slic3r::DynamicPrintConfig&, std::size_t, bool physical_tool_first = false);
 class CalibrationTask::Impl
 {
 public:

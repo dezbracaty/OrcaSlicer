@@ -2408,10 +2408,12 @@ std::shared_ptr<ToolpathPreview> make_toolpath_preview(
 
 } // namespace
 
-std::string calibration_material_label(const Slic3r::DynamicPrintConfig& config, std::size_t index)
+std::string calibration_material_label(const Slic3r::DynamicPrintConfig& config, std::size_t index, bool physical_tool_first)
 {
     const auto slots = project_filament_slots(config, config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->values.size());
     const auto& slot = slots.at(index);
+    if (physical_tool_first)
+        return std::to_string(index + 1) + " · T" + std::to_string(slot.physical_tool_index) + " · " + slot.preset_name;
     return std::to_string(index + 1) + " · " + slot.preset_name + " · " + slot.physical_tool_name;
 }
 
@@ -5718,10 +5720,12 @@ CalibrationPrepareResult Library::prepare_calibration(const CalibrationRequest& 
             return result;
         }
         const auto params                = orca::dialog_parameters(request, config);
-        // Flow selects a particular material; the embedded-preset loader needs
+        const bool pressure_advance = params.mode == Slic3r::CalibMode::Calib_PA_Line ||
+            params.mode == Slic3r::CalibMode::Calib_PA_Pattern || params.mode == Slic3r::CalibMode::Calib_PA_Tower;
+        // Material calibration selects a particular material; the embedded-preset loader needs
         // complete per-variant identity metadata before splitting that material.
         // This repairs a private copy, never the caller's configuration.
-        if (request.mode == libslicer::CalibMode::Calib_Flow_Rate) {
+        if (pressure_advance || request.mode == libslicer::CalibMode::Calib_Flow_Rate) {
             normalize_filament_identity(config);
             // A request snapshot is authoritative. Orca's project loader would
             // otherwise replace values not marked dirty with vendor defaults
@@ -5734,7 +5738,7 @@ CalibrationPrepareResult Library::prepare_calibration(const CalibrationRequest& 
             config.set_key_value("different_settings_to_system", new Slic3r::ConfigOptionStrings(std::move(changed)));
         }
         const auto* seed = calibration_seed();
-        if (request.mode == libslicer::CalibMode::Calib_Flow_Rate) {
+        if (pressure_advance || request.mode == libslicer::CalibMode::Calib_Flow_Rate) {
             const auto count = config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->size();
             auto* names = config.option<Slic3r::ConfigOptionStrings>("filament_settings_id", true);
             names->values.resize(count, names->values.empty() ? std::string{} : names->values.front());
@@ -5749,7 +5753,9 @@ CalibrationPrepareResult Library::prepare_calibration(const CalibrationRequest& 
             for (std::size_t slot = 0; slot < count; ++slot) {
                 if (std::count(original_names.begin(), original_names.end(), original_names[slot]) < 2)
                     continue;
-                std::string name = "Flow calibration material " + std::to_string(slot + 1);
+                std::string name = pressure_advance
+                    ? original_names[slot] + " (PA slot " + std::to_string(slot + 1) + ")"
+                    : "Flow calibration material " + std::to_string(slot + 1);
                 while (std::find(names->values.begin(), names->values.end(), name) != names->values.end() ||
                        (seed && seed->filaments.find_preset(name, false)))
                     name += "_";
@@ -5761,6 +5767,12 @@ CalibrationPrepareResult Library::prepare_calibration(const CalibrationRequest& 
         auto& native   = *task->impl_;
         native.request = request;
         native.host    = std::make_unique<orca::Plater>(config, seed);
+        if (pressure_advance) {
+            const auto captured = orca::resolve_pa_target(config, std::size_t(params.extruder_id));
+            const auto loaded = orca::resolve_pa_target(native.host->full_config(), captured.material_slot);
+            if (captured.logical_extruder != loaded.logical_extruder || captured.physical_tool != loaded.physical_tool)
+                throw std::invalid_argument("Pressure advance material tool mapping changed");
+        }
         report_progress(callbacks, 0.1f, "Running original Plater calibration");
         if (request.mode == libslicer::CalibMode::Calib_Flow_Rate) {
             native.flow_target = orca::resolve_flow_target(config, request.flow_filament_slot);
