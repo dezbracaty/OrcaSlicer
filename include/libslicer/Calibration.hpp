@@ -98,6 +98,11 @@ inline bool is_fiber_calibration(CalibMode mode) noexcept
 
 // Values passed by the original calib_dlg.cpp to Plater. Units and sampling
 // are the original per-mode units; the adapter never rounds or clamps them.
+struct PressureAdvanceCalibrationTarget
+{
+    std::size_t material_slot{0}, logical_extruder{0}, physical_tool{0};
+};
+
 struct CalibrationRequest
 {
     ConfigSnapshot config;
@@ -119,6 +124,9 @@ struct CalibrationRequest
     // Only Calib_Flow_Rate uses this field; extruder_id keeps its original meaning.
     std::size_t flow_filament_slot{0};
     std::optional<FiberCalibrationInput> fiber;
+    // Captured zero-based material and tool identities for the manual PA modes.
+    // An omitted target preserves the default thermoplastic material selection.
+    std::optional<PressureAdvanceCalibrationTarget> pa_target;
 };
 
 // GUI-independent state of the original calib_dlg.cpp parameter forms. Values

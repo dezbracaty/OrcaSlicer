@@ -39,6 +39,28 @@ FlowCalibrationTarget resolve_flow_target(const DynamicPrintConfig& config, std:
     return target;
 }
 
+PressureAdvanceCalibrationTarget resolve_pa_target(const DynamicPrintConfig& config, std::optional<std::size_t> slot)
+{
+    FullPrintConfig full;
+    full.apply(config, true);
+    validate_material_tool_bindings(full);
+    for (std::size_t i = 0; i < full.filament_diameter.size(); ++i) {
+        if ((slot && i != *slot) || i >= full.filament_map.size() ||
+            full.filament_process_type.get_at(i) != "thermoplastic")
+            continue;
+        const int logical = full.filament_map.values[i] - 1;
+        if (logical < 0 || std::size_t(logical) >= full.physical_extruder_map.size() ||
+            std::size_t(logical) >= full.nozzle_diameter.size())
+            continue;
+        const int physical = full.physical_extruder_map.values[logical];
+        if (physical < 0 || !tool_accepts_process(full, unsigned(physical), "thermoplastic") ||
+            !std::isfinite(full.nozzle_diameter.get_at(logical)) || full.nozzle_diameter.get_at(logical) <= 0)
+            continue;
+        return {i, std::size_t(logical), std::size_t(physical)};
+    }
+    throw std::invalid_argument("Pressure advance requires a thermoplastic calibration material and tool");
+}
+
 void Selection::setup_cache()
 {
     BoundingBoxf3 bounds;
@@ -206,9 +228,9 @@ void Plater::prepare_flow(bool linear, int pass, InfillPattern pattern, const Fl
     m_presets.prints.get_edited_preset().config.set_key_value("enable_support", new ConfigOptionBool(false));
     calib_flowrate(linear, pass, pattern);
 }
-void Plater::bind_flow_model()
+void Plater::bind_calibration_model(std::size_t slot)
 {
-    const int material = int(m_flow_target.slot + 1);
+    const int material = int(slot + 1);
     const auto bind = [material](ModelConfig& config) {
         config.set_key_value("extruder", new ConfigOptionInt(material));
         config.set_key_value("enable_support", new ConfigOptionBool(false));
@@ -217,11 +239,11 @@ void Plater::bind_flow_model()
             config.set_key_value(key, new ConfigOptionInt(material));
     };
     for (auto* object : m_model.objects) {
-        if (!object->layer_config_ranges.empty()) throw std::invalid_argument("Flow resource contains layer configuration overrides");
+        if (!object->layer_config_ranges.empty()) throw std::invalid_argument("Calibration resource contains layer configuration overrides");
         bind(object->config);
         for (auto* volume : object->volumes) {
             if (!volume->is_model_part() || !volume->material_id().empty() || !volume->mmu_segmentation_facets.empty())
-                throw std::invalid_argument("Flow resource contains unsupported material or painted overrides");
+                throw std::invalid_argument("Calibration resource contains unsupported material or painted overrides");
             bind(volume->config);
         }
     }

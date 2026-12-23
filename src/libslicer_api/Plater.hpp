@@ -3,6 +3,7 @@
 #include <libslic3r/CutUtils.hpp>
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/Print.hpp>
+#include <libslicer/Calibration.hpp>
 
 namespace libslicer::orca {
 
@@ -17,6 +18,8 @@ struct FlowCalibrationTarget
     double nozzle_diameter{0}, baseline_flow_ratio{0}, max_volumetric_speed{0};
 };
 FlowCalibrationTarget resolve_flow_target(const Slic3r::DynamicPrintConfig& config, std::size_t slot);
+PressureAdvanceCalibrationTarget resolve_pa_target(const Slic3r::DynamicPrintConfig& config,
+                                                    std::optional<std::size_t> slot = std::nullopt);
 
 class Selection
 {
@@ -105,7 +108,7 @@ private:
     void add_model(bool imperial_units, std::string path);
     void apply_cut_object_to_model(std::size_t index, const Slic3r::ModelObjectPtrs& pieces);
     void adjust_settings_for_flowrate_calib(Slic3r::ModelObjectPtrs& objects, bool linear, int pass, Slic3r::InfillPattern pattern);
-    void bind_flow_model();
+    void bind_calibration_model(std::size_t slot);
 
     Slic3r::PresetBundle m_presets;
     Slic3r::Model m_model;
