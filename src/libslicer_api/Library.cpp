@@ -290,19 +290,7 @@ std::string renderable_texture_path(const fs::path& resource_root,
 }
 
 // Orca includes this source name in project-local preset IDs saved in 3MF.
-constexpr auto active_project_preset_source = "GPlatform active project.3mf";
-
-std::string preset_display_name(const Slic3r::Preset& preset)
-{
-    const auto source_suffix = preset.name.rfind('(');
-    if (preset.type == Slic3r::Preset::TYPE_FILAMENT &&
-        preset.is_project_embedded && preset.is_external &&
-        preset.file == active_project_preset_source && source_suffix != std::string::npos &&
-        preset.name.compare(source_suffix, std::string::npos, "(GPlatform active project.3mf)") == 0) {
-        return preset.name.substr(0, source_suffix) + "(GeoPlatform active project.3mf)";
-    }
-    return preset.name;
-}
+constexpr auto active_project_preset_source = "GeoPlatform active project.3mf";
 
 std::vector<PresetOption> compatible_presets(const Slic3r::PresetCollection& presets,
                                              const std::string& selected)
@@ -310,7 +298,7 @@ std::vector<PresetOption> compatible_presets(const Slic3r::PresetCollection& pre
     std::vector<PresetOption> result;
     for (const Slic3r::Preset& preset : presets) {
         if (preset.is_visible && preset.is_compatible) {
-            result.push_back({preset.name, preset_display_name(preset), preset.name == selected});
+            result.push_back({preset.name, preset.name, preset.name == selected});
         }
     }
     return result;
