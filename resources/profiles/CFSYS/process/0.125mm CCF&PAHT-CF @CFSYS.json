@@ -19,6 +19,7 @@
   "compatible_printers": [
     "CFSYS CF1 0.4 nozzle",
     "CFSYS Alpha500 Printer 0.4 nozzle",
+    "A500 neo 0.4 nozzle",
     "CFSYS CF1 Printer 0.6 nozzle",
     "CFSYS CF1 Printer 0.8 nozzle"
   ],
