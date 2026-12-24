@@ -8616,7 +8616,7 @@ TEST_CASE("fiber zero-feed text retains motion in absolute and relative E modes"
         text+=row;frozen_total+=command.dE;
     }
     text+=zero_e_end();
-    if(!streaming)if(const auto* directory=std::getenv("GPLATFORM_ZERO_E_TEST_OUTPUT")) {
+    if(!streaming)if(const auto* directory=std::getenv("GEOPLATFORM_ZERO_E_TEST_OUTPUT")) {
         std::filesystem::create_directories(directory);std::ofstream file(std::filesystem::path(directory)/
             (std::string(relative?"M83-":"M82-")+std::to_string(base)+".gcode"));file<<text;
     }

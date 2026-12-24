@@ -293,7 +293,7 @@ else() # NONE
     message(STATUS "⬇️  开始下载 Boost ${BOOST_VERSION} (约 150MB)...")
     message(STATUS "   URL: ${BOOST_URL}")
 
-    gplatform_download(
+    geoplatform_download(
         ${BOOST_URL}
         ${BOOST_TAR_FILE}
         EXPECTED_HASH ${BOOST_URL_HASH}

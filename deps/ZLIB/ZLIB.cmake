@@ -316,7 +316,7 @@ else() # NONE
     message(STATUS "⬇️  开始下载 ZLIB ${ZLIB_VERSION}...")
     message(STATUS "   URL: ${ZLIB_URL}")
 
-    gplatform_download(
+    geoplatform_download(
         ${ZLIB_URL}
         ${ZLIB_ZIP_FILE}
         EXPECTED_HASH ${ZLIB_URL_HASH}

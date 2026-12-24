@@ -243,7 +243,7 @@ else() # NONE
     message(STATUS "⬇️  开始下载 Qhull ${QHULL_VERSION}...")
     message(STATUS "   URL: ${QHULL_URL}")
 
-    gplatform_download(
+    geoplatform_download(
         ${QHULL_URL}
         ${QHULL_ZIP_FILE}
         EXPECTED_HASH ${QHULL_URL_HASH}

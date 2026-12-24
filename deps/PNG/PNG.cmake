@@ -324,7 +324,7 @@ else() # NONE
     message(STATUS "⬇️  开始下载 PNG ${PNG_VERSION}...")
     message(STATUS "   URL: ${PNG_URL}")
 
-    gplatform_download(
+    geoplatform_download(
         ${PNG_URL}
         ${PNG_ZIP_FILE}
         EXPECTED_HASH ${PNG_URL_HASH}

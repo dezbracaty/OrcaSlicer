@@ -1,17 +1,17 @@
 # Verified HTTP downloads, compatible with CMake 3.16 and standalone consumers.
 include_guard(GLOBAL)
 
-function(gplatform_download URL DESTINATION)
+function(geoplatform_download URL DESTINATION)
     cmake_parse_arguments(PARSE_ARGV 2 DL "SHOW_PROGRESS"
         "EXPECTED_HASH;STATUS;LOG" "HTTPHEADER")
     if(DL_UNPARSED_ARGUMENTS OR DL_KEYWORDS_MISSING_VALUES OR
        NOT DL_EXPECTED_HASH MATCHES "^SHA256=([0-9A-Fa-f]+)$")
-        message(FATAL_ERROR "gplatform_download requires an original SHA256 and supported download options")
+        message(FATAL_ERROR "geoplatform_download requires an original SHA256 and supported download options")
     endif()
     string(TOLOWER "${CMAKE_MATCH_1}" _expected)
     string(LENGTH "${_expected}" _hash_length)
     if(NOT _hash_length EQUAL 64)
-        message(FATAL_ERROR "gplatform_download requires a 64-digit SHA256")
+        message(FATAL_ERROR "geoplatform_download requires a 64-digit SHA256")
     endif()
 
     set(_summary "")
@@ -78,13 +78,13 @@ function(gplatform_download URL DESTINATION)
 
     # Resolve a host tool only when an actual download is required. No curlrc,
     # nested curl retry, shell interpolation, or TLS-verification override.
-    find_program(GPLATFORM_DOWNLOAD_CURL NAMES curl curl.exe NO_CMAKE_FIND_ROOT_PATH)
-    if(NOT GPLATFORM_DOWNLOAD_CURL)
+    find_program(GEOPLATFORM_DOWNLOAD_CURL NAMES curl curl.exe NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT GEOPLATFORM_DOWNLOAD_CURL)
         if(DL_STATUS)
             set(${DL_STATUS} "1;curl is required to download this dependency" PARENT_SCOPE)
         endif()
         if(DL_LOG)
-            set(${DL_LOG} "Install a host curl executable or set GPLATFORM_DOWNLOAD_CURL" PARENT_SCOPE)
+            set(${DL_LOG} "Install a host curl executable or set GEOPLATFORM_DOWNLOAD_CURL" PARENT_SCOPE)
         endif()
         return()
     endif()
@@ -100,7 +100,7 @@ function(gplatform_download URL DESTINATION)
     foreach(_attempt RANGE 1 3)
         message(STATUS "Downloading ${_name}: attempt ${_attempt}/3 (HTTP/1.1)")
         execute_process(
-            COMMAND "${GPLATFORM_DOWNLOAD_CURL}" -q --http1.1 --location --fail
+            COMMAND "${GEOPLATFORM_DOWNLOAD_CURL}" -q --http1.1 --location --fail
                 ${_progress} --connect-timeout 30 --max-time 900
                 --speed-limit 1024 --speed-time 60 --continue-at -
                 --output "${_partial}" --write-out "%{http_code}"
