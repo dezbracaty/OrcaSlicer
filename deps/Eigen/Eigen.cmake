@@ -228,7 +228,7 @@ else()
     message(STATUS "⬇️  开始下载 Eigen ${EIGEN_VERSION}...")
     message(STATUS "   URL: ${EIGEN_URL}")
 
-    gplatform_download(
+    geoplatform_download(
         ${EIGEN_URL}
         ${EIGEN_ZIP_FILE}
         EXPECTED_HASH ${EIGEN_URL_HASH}

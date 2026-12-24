@@ -289,13 +289,28 @@ std::string renderable_texture_path(const fs::path& resource_root,
     return resource.empty() ? std::string{} : path.lexically_normal().string();
 }
 
+// Orca includes this source name in project-local preset IDs saved in 3MF.
+constexpr auto active_project_preset_source = "GPlatform active project.3mf";
+
+std::string preset_display_name(const Slic3r::Preset& preset)
+{
+    const auto source_suffix = preset.name.rfind('(');
+    if (preset.type == Slic3r::Preset::TYPE_FILAMENT &&
+        preset.is_project_embedded && preset.is_external &&
+        preset.file == active_project_preset_source && source_suffix != std::string::npos &&
+        preset.name.compare(source_suffix, std::string::npos, "(GPlatform active project.3mf)") == 0) {
+        return preset.name.substr(0, source_suffix) + "(GeoPlatform active project.3mf)";
+    }
+    return preset.name;
+}
+
 std::vector<PresetOption> compatible_presets(const Slic3r::PresetCollection& presets,
                                              const std::string& selected)
 {
     std::vector<PresetOption> result;
     for (const Slic3r::Preset& preset : presets) {
         if (preset.is_visible && preset.is_compatible) {
-            result.push_back({preset.name, preset.name, preset.name == selected});
+            result.push_back({preset.name, preset_display_name(preset), preset.name == selected});
         }
     }
     return result;
@@ -866,6 +881,7 @@ nlohmann::json belt_support_debug_json(
     const std::string& output_path)
 {
     nlohmann::json root;
+    // The same schema appears in caller-owned audit JSON files.
     root["schema"] = "gplatform.belt_support_algorithm_audit.v1";
     const Slic3r::BeltSupportDebugStage& final_stage =
         recorder.stage(Slic3r::BeltSupportDebugStageId::FinalSupport);
@@ -2449,7 +2465,7 @@ PlaneCutResult cut_mesh_with_plane(const PlaneCutRequest& request)
             static_cast<int>(triangle.vertex_b),
             static_cast<int>(triangle.vertex_c));
     }
-    // GPlatform may provide triangle soup for legacy meshes. Welding exact
+    // GeoPlatform may provide triangle soup for legacy meshes. Welding exact
     // duplicates restores the shared-edge topology required for reliable cap
     // construction without changing the model's geometry.
     Slic3r::its_merge_vertices(source);
@@ -3499,7 +3515,7 @@ void Library::Impl::prepare(const std::shared_ptr<ConfigurationState::Impl>& sta
         if (import_full_config) {
             auto imported = full;
             mark_full_config_authoritative(imported);
-            state->bundle->load_config_model("GPlatform active project.3mf", std::move(imported));
+            state->bundle->load_config_model(active_project_preset_source, std::move(imported));
             // A modified secondary slot may become an Orca project preset.
             // Carry its ID into the snapshot so the next edit reuses it.
             const auto& selected_filaments = state->bundle->filament_presets;
@@ -3567,7 +3583,7 @@ void Library::Impl::prepare_preset_edit(const std::shared_ptr<ConfigurationState
     state->bundle = std::make_shared<Slic3r::PresetBundle>(*bundle);
     auto split = edited;
     mark_full_config_authoritative(split);
-    state->bundle->load_config_model("GPlatform active project.3mf", std::move(split));
+    state->bundle->load_config_model(active_project_preset_source, std::move(split));
     for (const auto& [destination, source, keys] : {
          std::tuple<Slic3r::PresetCollection*, const Slic3r::PresetCollection*, const std::vector<std::string>*>{
              &bundle->printers, &state->bundle->printers, &Slic3r::Preset::printer_options()},
@@ -3643,7 +3659,7 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options,
 std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoadingMode mode,
                                        std::vector<ConfigDiagnostic>* diagnostics)
 {
-    const char* profile_environment = std::getenv("GP_STARTUP_PROFILE");
+    const char* profile_environment = std::getenv("GEOPLATFORM_STARTUP_PROFILE");
     const bool profile_startup = profile_environment != nullptr && std::string_view(profile_environment) == "1";
     const auto profile_start = std::chrono::steady_clock::now();
     auto profile_previous = profile_start;
@@ -4280,7 +4296,7 @@ Slic3r::PresetBundle* Library::Impl::complete_vendor(std::size_t index) const
     // completes it before taking its private copy. Publish only a full candidate.
     vendor_presets[index] = std::move(candidate);
     complete_vendors[index] = true;
-    if (const char* profile = std::getenv("GP_STARTUP_PROFILE"); profile && std::string_view(profile) == "1") {
+    if (const char* profile = std::getenv("GEOPLATFORM_STARTUP_PROFILE"); profile && std::string_view(profile) == "1") {
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - started).count();
         std::fprintf(stderr, "[STARTUP DETAIL] function=Library::complete_vendor phase=load-full-vendor detail=%s durationUs=%lld totalUs=%lld\n",
@@ -5137,9 +5153,8 @@ std::optional<ActiveConfigView> Library::active_config() const
             impl_->restored_config(*impl_->active, config, SettingGroup::Filament, index),
             view.filament_slots.size(), index));
         slot.preset_modified = !view.modified_filament_keys.back().empty();
-        const auto preset=std::find_if(view.compatible_filaments.begin(),view.compatible_filaments.end(),
-            [&slot](const PresetOption& option){return option.id==slot.preset_id;});
-        slot.preset_name=preset==view.compatible_filaments.end()?slot.preset_id:preset->name;
+        // The slot descriptor is also stored in the document DB.
+        slot.preset_name=slot.preset_id;
         view.selection.filament_physical_tools.push_back(unsigned(slot.physical_tool_index));
         const auto tools = tool_config(config);
         for (const auto& option : view.compatible_filaments) {
