@@ -982,6 +982,58 @@ int rounded_model_acceptance(const fs::path& model,size_t expected_layers,int co
 }
 
 
+struct FixtureConfiguration {
+    libslicer::ConfigSnapshot snapshot;
+    Json effective;
+};
+
+FixtureConfiguration configure_alpha500_fixture(libslicer::Library& library, const Json& fixture,
+                                               const fs::path& output)
+{
+    const auto& selection = fixture.at("selection");
+    libslicer::ConfigSelection selected;
+    selected.machine_model_id = selection.at("machine_model_id");
+    selected.machine_variant_id = selection.at("machine_variant_id");
+    selected.process_preset_id = selection.at("process_preset_id");
+    selected.filament_preset_ids = selection.at("filament_preset_ids").get<std::vector<std::string>>();
+    selected.filament_physical_tools = selection.at("filament_physical_tools").get<std::vector<unsigned>>();
+    require(library.activate_config(selected).success, "Cannot activate pinned machine and material selection");
+
+    const auto& pinned = fixture.at("settings");
+    const auto before = *library.active_config_snapshot();
+    // These values come from the selected machine and the selected materials.
+    // Verify them before applying editable settings so the fixture cannot replace them.
+    for (const auto* key : {"toolhead_process_capabilities", "physical_tool_sides", "toolhead_filament_capacity",
+                           "toolhead_fiber_protocol_id", "filament_slots_bound_to_physical_tools",
+                           "physical_extruder_map", "filament_map", "filament_process_type"}) {
+        require(before.value(key) == pinned.at(key).get<std::string>(),
+                std::string("Alpha500 machine or material assignment differs: ") + key);
+    }
+
+    const auto items = library.active_config()->settings;
+    std::vector<std::pair<std::string, std::string>> patch;
+    for (auto it = pinned.begin(); it != pinned.end(); ++it) {
+        const auto old = before.value(it.key());
+        require(bool(old), "Pinned option is missing: " + it.key());
+        if (*old != it.value().get<std::string>() &&
+            std::any_of(items.begin(), items.end(), [&](const auto& item) { return item.key == it.key(); }))
+            patch.emplace_back(it.key(), it.value().get<std::string>());
+    }
+    const auto applied = library.apply_active_config_patch(patch);
+    for (const auto& diagnostic : applied.diagnostics)
+        std::cerr << diagnostic.key << ": " << diagnostic.message << '\n';
+    require(applied.success, "Pinned configuration was rejected");
+
+    auto snapshot = *library.active_config_snapshot();
+    Json effective = Json::object();
+    for (const auto& [key, value] : snapshot.values())
+        effective[key] = value;
+    write_json(output / "effective_config.json", effective);
+    for (auto it = pinned.begin(); it != pinned.end(); ++it)
+        require(effective.at(it.key()) == it.value(), "Effective parameter mismatch: " + it.key());
+    return {std::move(snapshot), std::move(effective)};
+}
+
 // Frozen application input. Diagnostics are exported for the independent
 // G-code material-envelope checker (which does not call the production planner).
 int resin_model(const fs::path& fixture, const fs::path& output, const fs::path& overrides)
@@ -990,25 +1042,12 @@ int resin_model(const fs::path& fixture, const fs::path& output, const fs::path&
     auto config=read_json(fixture/"config.json");
     const fs::path model=fixture/config.at("model").get<std::string>();
     if(!overrides.empty()){const auto changes=read_json(overrides);for(auto it=changes.begin();it!=changes.end();++it)config["settings"][it.key()]=it.value();}
-    const auto& selection=config.at("selection");
     libslicer::LibraryOptions options;options.resource_directory=LIBSLICER_TEST_RESOURCE_DIR;options.vendors={"CFSYS"};
-    auto library=libslicer::Library::open(options);libslicer::ConfigSelection selected;
-    selected.machine_model_id=selection.at("machine_model_id");selected.machine_variant_id=selection.at("machine_variant_id");selected.process_preset_id=selection.at("process_preset_id");
-    selected.filament_preset_ids=selection.at("filament_preset_ids").get<std::vector<std::string>>();selected.filament_physical_tools=selection.at("filament_physical_tools").get<std::vector<unsigned>>();
-    require(library->activate_config(selected).success,"Cannot activate resin regression presets");
-    const auto before=*library->active_config_snapshot();const auto items=library->active_config()->settings;
-    std::vector<std::pair<std::string,std::string>> patch;
-    for(auto it=config["settings"].begin();it!=config["settings"].end();++it) {
-        const auto old=before.value(it.key());
-        if(old && *old!=it.value().get<std::string>() && std::any_of(items.begin(),items.end(),[&](const auto& item){return item.key==it.key();}))patch.emplace_back(it.key(),it.value().get<std::string>());
-    }
-    const auto applied=library->apply_active_config_patch(patch);
-    for(const auto& d:applied.diagnostics)std::cerr<<d.key<<": "<<d.message<<'\n';
-    require(applied.success,"Resin regression config rejected");
-    libslicer::SliceRequest request;request.config=*library->active_config_snapshot();request.center_on_build_plate=false;
-    Json effective=Json::object();for(const auto& item:request.config.values())effective[item.first]=item.second;
-    write_json(output/"effective_config.json",effective);
-    for(const auto& item:patch)require(effective[item.first]==item.second,"Effective parameter mismatch: "+item.first);
+    auto library=libslicer::Library::open(options);
+    require(bool(library), "Cannot open slicer library");
+    libslicer::SliceRequest request;
+    request.config = configure_alpha500_fixture(*library, config, output).snapshot;
+    request.center_on_build_plate = false;
     request.objects.push_back(read_model(model));request.output_gcode_path=(output/"model.gcode").string();
     const auto started=std::chrono::steady_clock::now();const auto result=library->slice(request);
     Json report={{"slice_success",result.success},{"slice_seconds",std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count()},{"diagnostics",Json::array()}};
@@ -2167,26 +2206,13 @@ int run_acceptance(int argc,char** argv)
                 config["settings"]["fiber_contour_include_holes"]="0";
             }
         }
-        const auto& selection=config.at("selection");
         libslicer::LibraryOptions options;options.resource_directory=LIBSLICER_TEST_RESOURCE_DIR;options.vendors={"CFSYS"};
         auto library=libslicer::Library::open(options);require(bool(library),"Cannot open slicer library");
-        libslicer::ConfigSelection selected;
-        selected.machine_model_id=selection.at("machine_model_id");selected.machine_variant_id=selection.at("machine_variant_id");selected.process_preset_id=selection.at("process_preset_id");
-        selected.filament_preset_ids=selection.at("filament_preset_ids").get<std::vector<std::string>>();selected.filament_physical_tools=selection.at("filament_physical_tools").get<std::vector<unsigned>>();
-        require(library->activate_config(selected).success,"Cannot activate pinned machine and material selection");
-        const auto before=*library->active_config_snapshot();const auto items=library->active_config()->settings;
-        std::vector<std::pair<std::string,std::string>> patch;
-        for (auto it=config.at("settings").begin();it!=config.at("settings").end();++it) {
-            const auto old=before.value(it.key());require(bool(old),"Pinned setting no longer exists: "+it.key());
-            if (*old!=it.value().get<std::string>() && std::any_of(items.begin(),items.end(),[&](const auto& item){return item.key==it.key();})) patch.emplace_back(it.key(),it.value().get<std::string>());
-        }
-        const auto applied=library->apply_active_config_patch(patch);
-        for (const auto& d:applied.diagnostics) std::cerr<<d.key<<": "<<d.message<<'\n';
-        require(applied.success,"Pinned configuration was rejected");
-        libslicer::SliceRequest request;request.config=*library->active_config_snapshot();
-        Json effective=Json::object();for(const auto& item:request.config.values())effective[item.first]=item.second;
-        write_json(output/"effective_config.json",effective);
-        require(effective==config.at("settings"),"Effective configuration differs from pinned full snapshot; inspect effective_config.json");
+        libslicer::SliceRequest request;
+        auto [snapshot, effective] = configure_alpha500_fixture(*library, config, output);
+        request.config = std::move(snapshot);
+        require(effective == config.at("settings"),
+                "Effective configuration differs from pinned full snapshot; inspect effective_config.json");
         if(gap)request.center_on_build_plate=false;
         request.objects.push_back(read_model(model));request.output_gcode_path=(output/"4xiao.gcode").string();
         const auto start=std::chrono::steady_clock::now();const auto result=library->slice(request);
