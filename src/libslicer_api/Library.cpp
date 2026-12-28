@@ -2601,7 +2601,6 @@ ProjectPlate decode_project_plate_semantics(std::string_view payload)
 }
 
 namespace {
-constexpr const char* project_edit_metadata="Metadata/GPlatform/model-editing.json";
 ProjectJson project_mask_json(const SliceFiberMaskInput& m) {
     return {{"id",m.id},{"name",m.name},{"shape",int(m.shape)},{"dimensions",m.dimensions_mm},
         {"transform",m.mask_to_object},{"enabled",m.enabled},{"settings",m.settings}};
@@ -2619,9 +2618,9 @@ void restore_project_edit_metadata(const std::string& path,ProjectScene& scene) 
     if(!Slic3r::open_zip_reader(&archive,path))throw std::runtime_error("Cannot read project editing metadata");
     const auto close=[&] {Slic3r::close_zip_reader(&archive);};
     try {
-        if(mz_zip_reader_locate_file(&archive,project_edit_metadata,nullptr,0)<0){close();return;}
+        if(mz_zip_reader_locate_file(&archive,Slic3r::GPLATFORM_MODEL_EDITING_FILE,nullptr,0)<0){close();return;}
         std::vector<unsigned char> bytes;
-        if(!extract_zip_entry(archive,project_edit_metadata,bytes))throw std::runtime_error("Cannot extract project editing metadata");
+        if(!extract_zip_entry(archive,Slic3r::GPLATFORM_MODEL_EDITING_FILE,bytes))throw std::runtime_error("Cannot extract project editing metadata");
         const auto j=ProjectJson::parse(bytes);
         if(j.at("version")!=1 || j.at("objects").size()!=scene.objects.size())
             throw std::invalid_argument("Project editing metadata does not match its models");
@@ -2803,7 +2802,7 @@ ProjectWriteResult Library::write_project(const ProjectWriteRequest& request,con
             params.proFn=[&](int stage,int current,int total,bool& cancel){cancel=cancellation_requested(callbacks);report_progress(callbacks,float(stage)/14.f,"Exporting project");};
             if(!store_bbs_3mf(params))throw std::runtime_error("3MF export failed");
             const auto metadata=editing.dump();
-            if(!mz_zip_add_mem_to_archive_file_in_place(path.c_str(),project_edit_metadata,metadata.data(),metadata.size(),nullptr,0,MZ_DEFAULT_COMPRESSION))
+            if(!mz_zip_add_mem_to_archive_file_in_place(path.c_str(),Slic3r::GPLATFORM_MODEL_EDITING_FILE,metadata.data(),metadata.size(),nullptr,0,MZ_DEFAULT_COMPRESSION))
                 throw std::runtime_error("Cannot preserve project editing metadata");
         }
         cancelled();

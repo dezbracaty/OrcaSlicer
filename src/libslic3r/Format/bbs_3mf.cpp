@@ -2129,6 +2129,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     //BBS parsing pattern thumbnail and plate thumbnails
                     _extract_file_from_archive(archive, stat);
                 }
+                else if (boost::algorithm::iequals(name, GPLATFORM_MODEL_EDITING_FILE)) {
+                    // The project API reads this extension directly from the archive.
+                    continue;
+                }
                 else if (!dont_load_config && boost::algorithm::istarts_with(name, METADATA_DIR) && boost::algorithm::iends_with(name, CALIBRATION_INFO_EXTENSION)) {
                     //BBS parsing pattern config files
                     _extract_file_from_archive(archive, stat);

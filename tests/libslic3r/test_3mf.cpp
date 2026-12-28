@@ -602,6 +602,35 @@ static bool load_project(const std::string& path, Model& model, const ScopedTemp
     return loaded;
 }
 
+TEST_CASE("Native project import leaves model editing metadata to the project API", "[3mf][Regression]")
+{
+    ScopedTemporaryFile file(".3mf");
+    store_painted_cube(file.string());
+
+    const std::string editing_entry = "Metadata/GPlatform/model-editing.json";
+    const std::string plate_entry = "Metadata/plate_1.json";
+    const std::string editing_metadata = R"({"version":1})";
+    const std::string plate_metadata = R"({"plate":1})";
+    REQUIRE(mz_zip_add_mem_to_archive_file_in_place(file.string().c_str(), editing_entry.c_str(),
+        editing_metadata.data(), editing_metadata.size(), nullptr, 0, MZ_DEFAULT_COMPRESSION));
+    REQUIRE(mz_zip_add_mem_to_archive_file_in_place(file.string().c_str(), plate_entry.c_str(),
+        plate_metadata.data(), plate_metadata.size(), nullptr, 0, MZ_DEFAULT_COMPRESSION));
+
+    ScopedTemporaryDir backup_dir("orca_editing_metadata");
+    Model model;
+    // The old importer copies this entry if the destination happens to exist.
+    model.set_backup_path(backup_dir.string());
+    model.get_backup_path("Metadata/GPlatform");
+    REQUIRE(load_project(file.string(), model, backup_dir));
+
+    const boost::filesystem::path backup(backup_dir.string());
+    CHECK_FALSE(boost::filesystem::exists(backup / editing_entry));
+    REQUIRE(boost::filesystem::is_regular_file(backup / plate_entry));
+    std::string staged_metadata;
+    load_string_file(backup / plate_entry, staged_metadata);
+    CHECK(staged_metadata == plate_metadata);
+}
+
 TEST_CASE("A plate's G-code statistics are stored next to its G-code", "[3mf]")
 {
     const bool with_statistics = GENERATE(false, true);
