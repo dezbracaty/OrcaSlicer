@@ -1,11 +1,12 @@
 # Match the v2.5.3 importer set and the standalone library's fetch cache.
 set(_assimp_version 5.4.3)
+string(REGEX MATCH "^[0-9]+\\.[0-9]+" _assimp_version_series "${_assimp_version}")
 set(_assimp_cache "${CMAKE_FETCH_CACHE}/assimp-v${_assimp_version}")
 set(_assimp_install "${_assimp_cache}/${FETCH_CACHE_ARCH}/install-${CMAKE_BUILD_TYPE}")
 set(_assimp_build "${_assimp_cache}/${FETCH_CACHE_ARCH}/build-${CMAKE_BUILD_TYPE}")
 set(_assimp_source "${_assimp_cache}/assimp-${_assimp_version}")
 
-if(NOT EXISTS "${_assimp_install}/lib/cmake/assimp-${_assimp_version}/assimp-config.cmake")
+if(NOT EXISTS "${_assimp_install}/lib/cmake/assimp-${_assimp_version_series}/assimpConfig.cmake")
     if(NOT EXISTS "${_assimp_source}/CMakeLists.txt")
         file(MAKE_DIRECTORY "${_assimp_cache}")
         set(_assimp_archive "${_assimp_cache}/assimp-${_assimp_version}.tar.gz")
