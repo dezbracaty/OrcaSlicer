@@ -50,10 +50,15 @@ TEST_CASE("IdeaFormer preset slices through the upstream belt writer", "[libslic
     REQUIRE(configured.success);
     REQUIRE(configured.config);
 
+    const bool with_support = GENERATE(false, true);
+    if (with_support)
+        REQUIRE(configured.config->apply_patch({{"enable_support", "1"}, {"support_threshold_angle", "70"}}).success);
+
     libslicer::SliceRequest request;
     request.config = configured.config->snapshot();
     REQUIRE(request.config.value("belt_printer") == "1");
-    request.objects = {{std::string(LIBSLICER_TEST_DATA_DIR) + "/20mm_cube.obj", {}}};
+    const char* fixture = with_support ? "/overhang.obj" : "/20mm_cube.obj";
+    request.objects = {{std::string(LIBSLICER_TEST_DATA_DIR) + fixture, {}}};
     const auto sliced = library->slice(request);
     for (const auto& issue : sliced.diagnostics)
         UNSCOPED_INFO(issue.message);
@@ -63,11 +68,13 @@ TEST_CASE("IdeaFormer preset slices through the upstream belt writer", "[libslic
     CHECK_FALSE(sliced.preview->segments.empty());
     std::ifstream gcode(sliced.output.path);
     REQUIRE(gcode.good());
-    std::string header(4096, '\0');
-    gcode.read(header.data(), header.size());
-    header.resize(static_cast<std::size_t>(gcode.gcount()));
-    CHECK(header.find("; belt_slice_rotation_angle = ") != std::string::npos);
-    CHECK(header.find("; belt_frame_tilt_decouple = ") != std::string::npos);
+    const std::string output((std::istreambuf_iterator<char>(gcode)), {});
+    CHECK(output.find("; belt_slice_rotation_angle = 45.0\n") != std::string::npos);
+    CHECK(output.find("; belt_frame_tilt_decouple = ") != std::string::npos);
+    if (with_support)
+        CHECK(std::any_of(sliced.preview->segments.begin(), sliced.preview->segments.end(), [](const auto& segment) {
+            return segment.extrusion_role == libslicer::ToolpathExtrusionRole::Support;
+        }));
     gcode.close();
     std::filesystem::remove(sliced.output.path);
 }
@@ -101,6 +108,7 @@ TEST_CASE("Bracket bearing preserves complete hole contours through source extra
     std::vector<std::pair<std::string,std::string>> patch;
     const auto initial = configured.config->snapshot();
     for (const auto& [key,value] : settings) {
+        CAPTURE(key);
         REQUIRE(initial.value(key));
         if (editable.count(key)) patch.emplace_back(key,value);
         else CHECK(initial.value(key) == value);
@@ -112,7 +120,10 @@ TEST_CASE("Bracket bearing preserves complete hole contours through source extra
     REQUIRE(applied.success);
     libslicer::SliceRequest request;
     request.config = configured.config->snapshot();
-    for (const auto& [key,value] : settings) CHECK(request.config.value(key) == value);
+    for (const auto& [key,value] : settings) {
+        CAPTURE(key);
+        CHECK(request.config.value(key).value_or("<missing>") == value);
+    }
     request.center_on_build_plate = false;
     request.generate_preview = true;
     request.generate_gcode_3mf = true;
@@ -1060,9 +1071,9 @@ TEST_CASE("standalone presets persist without changing system profiles or other 
     REQUIRE(save(Domain::Printer, Mode::SaveAs, "My Printer"));
     CHECK(library->active_config()->selection.printer_preset_id == "My Printer");
 
-    REQUIRE(library->set_active_config_value("outer_wall_speed", "87"));
+    REQUIRE(library->set_active_config_value("outer_wall_speed", "87,87,87,87,87,87"));
     REQUIRE(save(Domain::Process, Mode::SaveAs, "My Process"));
-    REQUIRE(library->set_active_config_value("outer_wall_speed", "91"));
+    REQUIRE(library->set_active_config_value("outer_wall_speed", "91,91,91,91,91,91"));
     REQUIRE(save(Domain::Process, Mode::Current));
     CHECK_FALSE(save(Domain::Process, Mode::Current));
     REQUIRE(save(Domain::Process, Mode::SaveAs, "Copied Process"));
@@ -1083,7 +1094,7 @@ TEST_CASE("standalone presets persist without changing system profiles or other 
     REQUIRE_FALSE(saved_contents.empty());
     fs::rename(process_info, info_backup);
     REQUIRE(fs::create_directory(process_info));
-    REQUIRE(library->set_active_config_value("outer_wall_speed", "92"));
+    REQUIRE(library->set_active_config_value("outer_wall_speed", "92,92,92,92,92,92"));
     const auto failed_revision = library->configuration_revision();
     CHECK_FALSE(save(Domain::Process, Mode::Current));
     CHECK(library->configuration_revision() == failed_revision);
@@ -1124,7 +1135,7 @@ TEST_CASE("standalone presets persist without changing system profiles or other 
     CHECK(restored.configuration.view().selection.printer_preset_id == "My Printer");
     CHECK(restored.configuration.view().selection.process_preset_id == "My Process");
     CHECK(restored.configuration.view().selection.filament_preset_ids == expected_ids);
-    CHECK(restored.configuration.snapshot().value("outer_wall_speed") == "91");
+    CHECK(restored.configuration.snapshot().value("outer_wall_speed") == "91,91,91,91,91,91");
 }
 
 TEST_CASE("native rollback restores the saved user preset and clears dirty review", "[libslicer_api][preset-restore]")
@@ -1142,12 +1153,12 @@ TEST_CASE("native rollback restores the saved user preset and clears dirty revie
     selection.machine_variant_id = "0.4";
     REQUIRE(library->activate_config(selection).success);
     const auto factory = library->active_config_snapshot()->value("outer_wall_speed");
-    REQUIRE(library->set_active_config_value("outer_wall_speed", "87").success);
+    REQUIRE(library->set_active_config_value("outer_wall_speed", "87,87,87,87,87,87").success);
     auto saved = library->save_printer_switch_preset(library->configuration_revision(),
         libslicer::PrinterSwitchPreset::Process, "Native Rollback Test");
     for (const auto& issue : saved.diagnostics) INFO(issue.message);
     REQUIRE(bool(saved));
-    REQUIRE(library->set_active_config_value("outer_wall_speed", "91").success);
+    REQUIRE(library->set_active_config_value("outer_wall_speed", "91,91,91,91,91,91").success);
     auto review = library->review_printer_switch(selection, true);
     REQUIRE(std::any_of(review.presets.begin(), review.presets.end(), [](const auto& preset) {
         return preset.type == libslicer::PrinterSwitchPreset::Process;
@@ -1155,7 +1166,7 @@ TEST_CASE("native rollback restores the saved user preset and clears dirty revie
     const auto restored = library->restore_active_preset(libslicer::SettingGroup::Process);
     for (const auto& issue : restored.diagnostics) INFO(issue.message);
     REQUIRE(restored.success);
-    CHECK(library->active_config_snapshot()->value("outer_wall_speed") == "87");
+    CHECK(library->active_config_snapshot()->value("outer_wall_speed") == "87,87,87,87,87,87");
     CHECK(library->active_config_snapshot()->value("outer_wall_speed") != factory);
     CHECK(library->active_config()->selection.process_preset_id == "Native Rollback Test");
     review = library->review_printer_switch(selection, true);
@@ -5360,9 +5371,10 @@ TEST_CASE("fiber mask scope is atomic and independent of inactive fiber presenta
 {
     auto config = libslicer::Config::defaults();
     const auto items = config.settings(libslicer::ConfigScope::FiberMask);
-    REQUIRE(items.size() == 44);
+    REQUIRE(items.size() == 45);
     std::set<std::string> keys;
     for (const auto& item : items) keys.insert(item.key);
+    CHECK(keys.count("fiber_contour_allow_partial_holes") == 1);
     CHECK(keys.count("fiber_contour_layer_interval") == 1);
     CHECK(keys.count("fiber_infill_layer_interval") == 1);
     CHECK_FALSE(keys.count("fiber_mask_process"));
@@ -6338,7 +6350,7 @@ TEST_CASE("on demand project processes retain collision and save semantics", "[l
     REQUIRE(installed);
     libslicer::ConfigSelection p3; p3.machine_model_id = "P3"; p3.machine_variant_id = "0.4";
     REQUIRE(installed->activate_config(p3).success);
-    REQUIRE(installed->set_active_config_value("outer_wall_speed", "91").success);
+    REQUIRE(installed->set_active_config_value("outer_wall_speed", "91,91,91,91,91,91").success);
     const auto collision = process_name + "(" + path.filename().string() + ")";
     REQUIRE(bool(installed->save_printer_switch_preset(installed->configuration_revision(),
         libslicer::PrinterSwitchPreset::Process, collision)));
@@ -6354,7 +6366,7 @@ TEST_CASE("on demand project processes retain collision and save semantics", "[l
     const auto project_selection = actual.configuration.view().selection;
     CHECK(project_selection.process_preset_id != collision);
     REQUIRE(lazy->install_configuration(actual.configuration, lazy->configuration_revision()).success);
-    REQUIRE(lazy->set_active_config_value("outer_wall_speed", "87").success);
+    REQUIRE(lazy->set_active_config_value("outer_wall_speed", "87,87,87,87,87,87").success);
     const auto review = lazy->review_printer_switch(p3);
     REQUIRE(review.diagnostics.empty());
     const auto process = std::find_if(review.presets.begin(), review.presets.end(), [](const auto& item) {
@@ -6364,12 +6376,12 @@ TEST_CASE("on demand project processes retain collision and save semantics", "[l
     CHECK_FALSE(process->save_as);
     REQUIRE(bool(lazy->save_printer_switch_preset(lazy->configuration_revision(),
         libslicer::PrinterSwitchPreset::Process, {})));
-    CHECK(lazy->active_config_snapshot()->value("outer_wall_speed") == "87");
+    CHECK(lazy->active_config_snapshot()->value("outer_wall_speed") == "87,87,87,87,87,87");
     CHECK(lazy->active_config()->selection.process_preset_id == project_selection.process_preset_id);
     REQUIRE(lazy->activate_config(p3).success);
     p3.process_preset_id = collision;
     REQUIRE(lazy->activate_config(p3).success);
-    CHECK(lazy->active_config_snapshot()->value("outer_wall_speed") == "91");
+    CHECK(lazy->active_config_snapshot()->value("outer_wall_speed") == "91,91,91,91,91,91");
 }
 
 TEST_CASE("native rollback retains an imported project preset baseline", "[libslicer_api][preset-restore]")
@@ -6397,7 +6409,7 @@ TEST_CASE("native rollback retains an imported project preset baseline", "[libsl
     REQUIRE(material.success);
     CHECK(library->active_config_snapshot()->value("filament_max_volumetric_speed") == "13.5");
     REQUIRE(library->set_active_config_value("filament_max_volumetric_speed", "8").success);
-    REQUIRE(library->set_active_config_value("outer_wall_speed", "92").success);
+    REQUIRE(library->set_active_config_value("outer_wall_speed", "92,92,92,92,92,92").success);
     const auto restored = library->restore_active_preset(libslicer::SettingGroup::Process);
     for (const auto& issue : restored.diagnostics) INFO(issue.message);
     REQUIRE(restored.success);
