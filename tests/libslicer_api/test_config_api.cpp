@@ -25,6 +25,7 @@
 #include <limits>
 #include <optional>
 #include <map>
+#include <random>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -6273,7 +6274,11 @@ std::filesystem::path project_candidate_fixture(const libslicer::ConfigSnapshot&
     for(const auto& v:config.values())settings[v.first]=v.second;
     if(foreign){settings["printer_model"]="Independent Project Printer";settings["printer_settings_id"]="Independent Project Printer 0.4";settings["inherits_group"]="";}
     for(const auto& value:overrides)settings[value.first]=value.second;
-    const auto path=std::filesystem::temp_directory_path()/(foreign?"libslicer-project-candidate-foreign.3mf":"libslicer-project-candidate.3mf");
+    // CTest runs each case in a separate process and shares the system temp directory.
+    const std::string prefix = foreign ? "libslicer-project-foreign-" : "libslicer-project-";
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = std::filesystem::temp_directory_path() /
+        (prefix + std::to_string(stamp) + "-" + std::to_string(std::random_device{}()) + ".3mf");
     std::string mesh=R"xml(<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">BambuStudio-2.0.0</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><resources><object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh></object></resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 50 50 0"/></build></model>)xml";
     mesh.replace(mesh.find("BambuStudio-2.0.0"),std::string("BambuStudio-2.0.0").size(),application);
     if(mandatory_extension)mesh.insert(mesh.find(" unit=")," xmlns:unsupported=\"https://example.test/unsupported\" requiredextensions=\"unsupported\"");
