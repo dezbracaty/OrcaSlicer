@@ -6709,14 +6709,15 @@ TEST_CASE("legacy rotation supports yes no cancellation and one file read", "[li
         std::filesystem::remove(source); return libslicer::ProjectDecisionAnswer::No;
     });
     REQUIRE(kept.success);CHECK(called==1);CHECK(kept.configuration.snapshot().value("sparse_infill_rotate_template")=="1");
-    project_candidate_fixture(before,false,rotation_settings,"OrcaSlicer-2.3.1-alpha");
+    const auto retry_source=project_candidate_fixture(before,false,rotation_settings,"OrcaSlicer-2.3.1-alpha");
+    request.path=retry_source.string();
     const auto cancelled=library->read_project(request,{},[](const auto&) { return libslicer::ProjectDecisionAnswer::Cancel; });
     CHECK(cancelled.cancelled);CHECK_FALSE(cancelled.success);CHECK_FALSE(cancelled.scene);CHECK_FALSE(cancelled.configuration.valid());
     const auto failed=library->read_project(request,{},[](const auto&)->libslicer::ProjectDecisionAnswer { throw std::runtime_error("decision failed"); });
     CHECK_FALSE(failed.success);CHECK_FALSE(failed.cancelled);CHECK_FALSE(failed.scene);
     const auto nonstandard=library->read_project(request,{},[](const auto&)->libslicer::ProjectDecisionAnswer { throw 7; });
     CHECK_FALSE(nonstandard.success);CHECK_FALSE(nonstandard.cancelled);CHECK_FALSE(nonstandard.scene);CHECK_FALSE(nonstandard.configuration.valid());
-    CHECK(library->active_config_snapshot()->values()==before.values());std::filesystem::remove(source);
+    CHECK(library->active_config_snapshot()->values()==before.values());std::filesystem::remove(retry_source);
 }
 
 TEST_CASE("external project fixture preserves complete native scene semantics", "[libslicer_api][project-external]") {
