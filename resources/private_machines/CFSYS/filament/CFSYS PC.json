@@ -1,27 +1,19 @@
 {
     "type": "filament",
-    "filament_id": "GFL98",
+    "filament_id": "GFC99",
     "setting_id": "GFSA04",
-    "name": "CFSYS PLA-CF",
+    "name": "CFSYS PC",
     "from": "system",
     "instantiation": "true",
-    "inherits": "fdm_filament_pla",
-    "filament_flow_ratio": [
-        "0.95"
-    ],
-    "filament_type": [
-        "PLA-CF"
-    ],
+    "inherits": "fdm_filament_pc",
     "filament_max_volumetric_speed": [
-        "12"
+        "22"
     ],
-    "slow_down_layer_time": [
-        "7"
-    ],
-"compatible_printers": [
+    "compatible_printers": [
       "CFSYS Alpha500 0.4 nozzle",
 	  "CFSYS Alpha500 Printer 0.2 nozzle",
 	  "CFSYS Alpha500 Printer 0.4 nozzle",
+	  "A500 neo 0.4 nozzle",
 	  "CFSYS Alpha500 Printer 0.6 nozzle",
 	  "CFSYS Alpha500 Printer 0.8 nozzle"
     ]

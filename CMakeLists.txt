@@ -309,21 +309,24 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/Flashforge.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/BBL.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/Ideaformer.json"
-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/CFSYS.json"
-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/P3.json"
     DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}/profiles"
-)
-install(CODE
-    "file(REMOVE_RECURSE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${LIBSLICER_INSTALL_RESOURCEDIR}/profiles/CFSYS\")"
 )
 install(DIRECTORY
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/OrcaFilamentLibrary"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/Flashforge"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/BBL"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/Ideaformer"
-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/CFSYS"
-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/P3"
     DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}/profiles"
+)
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/private_machines/CFSYS.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/private_machines/P3.json"
+    DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}/private_machines"
+)
+install(DIRECTORY
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/private_machines/CFSYS"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/private_machines/P3"
+    DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}/private_machines"
 )
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/images/bed_cool.png"

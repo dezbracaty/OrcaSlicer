@@ -145,9 +145,13 @@ std::vector<std::string> discover_vendors(const fs::path& profiles_directory)
             vendors.push_back(entry.path().stem().string());
         }
     }
-    std::sort(vendors.begin(), vendors.end());
     return vendors;
 }
+
+struct VendorSource {
+    std::string id;
+    fs::path directory;
+};
 
 double nozzle_diameter(const std::string& variant)
 {
@@ -243,14 +247,14 @@ void populate_printable_volume(const Slic3r::DynamicPrintConfig& config,
     populate_tool_only_areas(config, option);
 }
 
-std::string resource_path(const fs::path& resource_root,
+std::string resource_path(const fs::path& vendor_root,
                           const std::string& vendor,
                           const std::string& resource)
 {
     if (resource.empty()) {
         return {};
     }
-    return (resource_root / "profiles" / vendor / resource).lexically_normal().string();
+    return (vendor_root / vendor / resource).lexically_normal().string();
 }
 
 std::string build_plate_image_path(const fs::path& resource_root, const std::string& value)
@@ -271,11 +275,11 @@ std::string build_plate_image_path(const fs::path& resource_root, const std::str
         : (resource_root / "images" / found->second).lexically_normal().string();
 }
 
-std::string renderable_texture_path(const fs::path& resource_root,
+std::string renderable_texture_path(const fs::path& vendor_root,
                                     const std::string& vendor,
                                     const std::string& resource)
 {
-    fs::path path = resource_root / "profiles" / vendor / resource;
+    fs::path path = vendor_root / vendor / resource;
     if (path.extension() == ".svg") {
         fs::path raster_path = path;
         raster_path.replace_extension(".png");
@@ -2545,6 +2549,7 @@ class Library::Impl
 {
 public:
     std::string resource_directory;
+    std::vector<VendorSource> vendor_sources;
     mutable std::vector<std::unique_ptr<Slic3r::PresetBundle>> vendor_presets;
     mutable std::vector<bool> complete_vendors;
     mutable std::unique_ptr<Slic3r::PresetBundle> filament_library;
@@ -2561,6 +2566,7 @@ public:
     Slic3r::DynamicPrintConfig legacy_a500_tool_options(const Slic3r::DynamicPrintConfig& config) const;
     const Slic3r::Preset* project_printer(const ConfigSelection&) const;
     std::vector<MachineModelOption> machines;
+    std::vector<MachineModelOption> private_machines;
     std::vector<BuildPlateOption> build_plates;
     std::shared_ptr<ConfigurationState::Impl> active = std::make_shared<ConfigurationState::Impl>();
     std::uint64_t active_revision{0};
@@ -3682,9 +3688,15 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoad
         profile_phase("locate-resources-and-directories");
 
         const fs::path profiles_directory = fs::path(library->impl_->resource_directory) / "profiles";
-        std::vector<std::string> vendors = options.vendors.empty() ?
-                                               discover_vendors(profiles_directory) :
-                                               options.vendors;
+        const fs::path private_directory = profiles_directory.parent_path() / "private_machines";
+        std::vector<std::string> vendors = options.vendors;
+        if (vendors.empty()) {
+            vendors = discover_vendors(profiles_directory);
+            auto private_vendors = discover_vendors(private_directory);
+            vendors.insert(vendors.end(), private_vendors.begin(), private_vendors.end());
+            std::sort(vendors.begin(), vendors.end());
+            vendors.erase(std::unique(vendors.begin(), vendors.end()), vendors.end());
+        }
         if (vendors.empty()) {
             throw std::runtime_error("libslicer contains no vendor preset bundles");
         }
@@ -3705,10 +3717,17 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoad
         }
         if (mode == PresetLoadingMode::Eager) profile_phase("load-vendor-json", filament_library);
         for (const std::string& vendor : vendors) {
+            const auto index_file = vendor + ".json";
+            const bool is_private = fs::is_regular_file(private_directory / index_file);
+            const auto& vendor_root = is_private ? private_directory : profiles_directory;
+            if (is_private && fs::is_regular_file(profiles_directory / index_file)) {
+                BOOST_LOG_TRIVIAL(warning) << "libslicer vendor " << vendor << ": using "
+                    << (vendor_root / index_file) << ", ignoring " << (profiles_directory / index_file);
+            }
             auto presets = std::make_unique<Slic3r::PresetBundle>();
             profile_phase("construct-vendor-bundle", vendor.c_str());
             presets->load_vendor_configs_from_json(
-                profiles_directory.string(), vendor,
+                vendor_root.string(), vendor,
                 mode == PresetLoadingMode::OnDemand
                     ? Slic3r::PresetBundle::LoadSystem | Slic3r::PresetBundle::LoadPrinterOnly
                     : Slic3r::PresetBundle::LoadSystem,
@@ -3726,11 +3745,11 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoad
                     machine.vendor_id        = vendor_id;
                     machine.name             = model.name.empty() ? model.id : model.name;
                     machine.family           = model.family;
-                    machine.cover_image_path = resource_path(library->impl_->resource_directory,
+                    machine.cover_image_path = resource_path(vendor_root,
                                                              vendor_id, machine.name + "_cover.png");
-                    machine.bed_model_path   = resource_path(library->impl_->resource_directory,
+                    machine.bed_model_path   = resource_path(vendor_root,
                                                              vendor_id, model.bed_model);
-                    machine.bed_texture_path = renderable_texture_path(library->impl_->resource_directory,
+                    machine.bed_texture_path = renderable_texture_path(vendor_root,
                                                                        vendor_id, model.bed_texture);
 
                     for (const auto& variant : model.variants) {
@@ -3776,6 +3795,8 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoad
                         machine.variants.push_back(std::move(option));
                     }
                     if (!machine.variants.empty()) {
+                        if (is_private)
+                            library->impl_->private_machines.push_back(machine);
                         library->impl_->machines.push_back(std::move(machine));
                     }
                 }
@@ -3783,14 +3804,16 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoad
             profile_phase("build-machine-catalog", vendor.c_str());
             library->impl_->load_user_presets(*presets, vendor, diagnostics,
                                                mode == PresetLoadingMode::OnDemand);
+            library->impl_->vendor_sources.push_back({vendor, vendor_root});
             library->impl_->vendor_presets.push_back(std::move(presets));
             library->impl_->complete_vendors.push_back(mode == PresetLoadingMode::Eager);
             profile_phase("load-user-presets", vendor.c_str());
         }
-        std::sort(library->impl_->machines.begin(), library->impl_->machines.end(),
-                  [](const MachineModelOption& left, const MachineModelOption& right) {
-                      return left.name < right.name;
-                  });
+        const auto by_name = [](const MachineModelOption& left, const MachineModelOption& right) {
+            return left.name < right.name;
+        };
+        std::sort(library->impl_->machines.begin(), library->impl_->machines.end(), by_name);
+        std::sort(library->impl_->private_machines.begin(), library->impl_->private_machines.end(), by_name);
         if (library->impl_->machines.empty()) {
             throw std::runtime_error("libslicer loaded no FFF machine variants");
         }
@@ -3826,6 +3849,11 @@ const std::string& Library::resource_directory() const noexcept
 const std::vector<MachineModelOption>& Library::machine_models() const noexcept
 {
     return impl_->machines;
+}
+
+const std::vector<MachineModelOption>& Library::private_machine_models() const noexcept
+{
+    return impl_->private_machines;
 }
 
 const std::vector<BuildPlateOption>& Library::build_plate_options() const noexcept
@@ -4271,9 +4299,9 @@ Slic3r::PresetBundle* Library::Impl::complete_vendor(std::size_t index) const
             Slic3r::PresetBundle::LoadSystem, Slic3r::ForwardCompatibilitySubstitutionRule::EnableSilent);
         filament_library = std::move(candidate);
     }
-    const auto vendor = vendor_presets.at(index)->vendors.begin()->first;
+    const auto& [vendor, vendor_root] = vendor_sources.at(index);
     auto candidate = std::make_unique<Slic3r::PresetBundle>();
-    candidate->load_vendor_configs_from_json(profiles.string(), vendor,
+    candidate->load_vendor_configs_from_json(vendor_root.string(), vendor,
         Slic3r::PresetBundle::LoadSystem, Slic3r::ForwardCompatibilitySubstitutionRule::EnableSilent,
         filament_library.get());
     std::vector<ConfigDiagnostic> warnings;
@@ -4625,12 +4653,15 @@ PrinterSwitchSaveResult Library::save_preset_impl(std::uint64_t expected_revisio
             : type == SwitchPreset::Process ? PRESET_PRINT_NAME : PRESET_FILAMENT_NAME;
         if (!project) {
             user_directory = impl_->user_preset_directory / vendor;
-            const auto profiles = fs::weakly_canonical(fs::u8path(impl_->resource_directory) / "profiles");
-            for (const auto& target : {user_directory / section, user_directory / section / "base"})
-                for (auto directory = fs::weakly_canonical(target);
-                     directory.has_relative_path(); directory = directory.parent_path())
-                    if (directory == profiles || (fs::exists(directory) && fs::exists(profiles) && fs::equivalent(directory, profiles)))
-                        throw std::invalid_argument("System profile files are read-only");
+            for (const auto* root : {"profiles", "private_machines"}) {
+                const auto system_root = fs::weakly_canonical(fs::u8path(impl_->resource_directory) / root);
+                for (const auto& target : {user_directory / section, user_directory / section / "base"})
+                    for (auto directory = fs::weakly_canonical(target);
+                         directory.has_relative_path(); directory = directory.parent_path())
+                        if (directory == system_root || (fs::exists(directory) && fs::exists(system_root) &&
+                                                         fs::equivalent(directory, system_root)))
+                            throw std::invalid_argument("System profile files are read-only");
+            }
             if (validate_only) return result;
             if (!result.overwrite_warning.empty() && !overwrite_confirmed)
                 throw std::invalid_argument("Confirm overwriting the existing user preset");

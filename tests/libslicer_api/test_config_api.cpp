@@ -996,7 +996,7 @@ TEST_CASE("standalone presets persist without changing system profiles or other 
     selection.filament_preset_ids.assign(6, "Generic PLA @P3");
     REQUIRE(library->activate_config(selection).success);
     const auto initial = library->active_config()->selection;
-    const auto system_path = fs::u8path(options.resource_directory) / "profiles" / "P3" / "process" /
+    const auto system_path = fs::u8path(options.resource_directory) / "private_machines" / "P3" / "process" /
         (initial.process_preset_id + ".json");
     const auto file_contents = [](const fs::path& path) {
         std::ifstream input(path, std::ios::binary);
@@ -3603,6 +3603,101 @@ TEST_CASE("on demand presets preserve complete printer catalogs and configuratio
     CHECK(lazy->active_config()->selection.printer_preset_id == user.printer_preset_id);
 }
 
+TEST_CASE("private machine indexes resolve installed presets", "[libslicer_api][private-machines]")
+{
+    namespace fs = std::filesystem;
+    libslicer::LibraryOptions options;
+    const auto* installed = std::getenv("LIBSLICER_TEST_INSTALLED_RESOURCES");
+    options.resource_directory = installed ? installed : LIBSLICER_TEST_RESOURCE_DIR;
+    const auto root = fs::absolute(fs::u8path(options.resource_directory)).lexically_normal();
+    auto library = libslicer::Library::open(options, libslicer::PresetLoadingMode::OnDemand);
+    REQUIRE(library);
+    CHECK(fs::equivalent(library->resource_directory(), root));
+    REQUIRE(library->private_machine_models().size() == 3);
+
+    struct ExpectedMachine {
+        const char* model;
+        const char* vendor;
+        const char* printer;
+        const char* process;
+        const char* material;
+        const char* height;
+    };
+    const ExpectedMachine expected[] = {
+        {"CFSYS Alpha500 Printer", "CFSYS", "CFSYS Alpha500 Printer 0.4 nozzle", "CCF&CIRON @CFSYS", "CFSYS CIRON", "508"},
+        {"A500 neo", "CFSYS", "A500 neo 0.4 nozzle", "CCF&CIRON @CFSYS", "CFSYS CIRON", "508"},
+        {"P3", "P3", "P3 0.4 nozzle", "0.20mm Standard @P3", "Generic PLA 200C @P3", "310"},
+    };
+    for (const auto& entry : expected) {
+        CAPTURE(entry.model);
+        const auto& models = library->private_machine_models();
+        const auto found = std::find_if(models.begin(), models.end(),
+                                       [&](const auto& model) { return model.id == entry.model; });
+        REQUIRE(found != models.end());
+        CHECK(found->vendor_id == entry.vendor);
+        REQUIRE(found->variants.size() == 1);
+        CHECK(found->variants.front().id == "0.4");
+        CHECK(found->variants.front().printer_preset_id == entry.printer);
+        if (found->vendor_id == "CFSYS")
+            CHECK(fs::equivalent(found->bed_model_path, root / "private_machines/CFSYS/CF1-bed.stl"));
+
+        const auto printers = library->printer_presets(entry.model, "0.4");
+        REQUIRE(printers.size() == 1);
+        CHECK(printers.front().id == entry.printer);
+        libslicer::ConfigSelection selection;
+        selection.machine_model_id = entry.model;
+        selection.machine_variant_id = "0.4";
+        auto config = library->create_config(selection);
+        for (const auto& diagnostic : config.diagnostics)
+            UNSCOPED_INFO(diagnostic.message);
+        REQUIRE(config.success);
+        CHECK(config.selection.printer_preset_id == entry.printer);
+        CHECK(config.selection.process_preset_id == entry.process);
+        REQUIRE_FALSE(config.selection.filament_preset_ids.empty());
+        CHECK(config.selection.filament_preset_ids.front() == entry.material);
+        CHECK(config.config->snapshot().value("printable_height") == entry.height);
+        CHECK(std::count(config.selection.filament_preset_ids.begin(),
+                         config.selection.filament_preset_ids.end(), "CFSYS CCF") == 1);
+
+        auto abs_selection = selection;
+        abs_selection.filament_preset_ids = config.selection.filament_preset_ids;
+        abs_selection.filament_preset_ids.front() = "CFSYS ABS";
+        const auto abs = library->create_config(abs_selection);
+        REQUIRE(abs.success);
+        const auto fan = abs.config->snapshot().value("reduce_fan_stop_start_freq").value_or("");
+        CHECK(fan.substr(0, 1) == (found->vendor_id == "P3" ? "1" : "0"));
+
+        if (installed) {
+            if (found->vendor_id == "CFSYS")
+                selection.process_preset_id = "0.20mm Standard @CFSYS";
+            REQUIRE(library->activate_config(selection).success);
+            libslicer::SliceRequest request;
+            request.objects = {{std::string(LIBSLICER_TEST_DATA_DIR) + "/20mm_cube.obj", {}}};
+            request.config = *library->active_config_snapshot();
+            const auto sliced = library->slice(request);
+            for (const auto& diagnostic : sliced.diagnostics)
+                UNSCOPED_INFO(diagnostic.message);
+            REQUIRE(sliced.success);
+            CHECK(fs::file_size(sliced.output.path) > 0);
+        }
+    }
+
+    CHECK_FALSE(library->printer_presets("Flashforge AD5X", "0.4").empty());
+    REQUIRE_FALSE(library->build_plate_options().empty());
+    CHECK(fs::is_regular_file(library->build_plate_options().front().image_path));
+    options.vendors = {"P3"};
+    auto p3 = libslicer::Library::open(options);
+    REQUIRE(p3);
+    REQUIRE(p3->private_machine_models().size() == 1);
+    CHECK(p3->private_machine_models().front().id == "P3");
+    CHECK(p3->printer_presets("A500 neo", "0.4").empty());
+    options.vendors = {"Flashforge"};
+    auto public_library = libslicer::Library::open(options);
+    REQUIRE(public_library);
+    CHECK(public_library->private_machine_models().empty());
+    CHECK_FALSE(public_library->printer_presets("Flashforge AD5X", "0.4").empty());
+}
+
 TEST_CASE("on demand printer queries do not parse unused process files and failures stay atomic", "[libslicer_api][startup-presets]")
 {
     namespace fs = std::filesystem;
@@ -3610,15 +3705,19 @@ TEST_CASE("on demand printer queries do not parse unused process files and failu
         ("libslicer-lazy-failure-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     struct Cleanup { fs::path path; ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); } } cleanup{directory};
     fs::create_directories(directory / "profiles");
+    fs::create_directories(directory / "private_machines");
     const fs::path resources = LIBSLICER_TEST_RESOURCE_DIR;
     // Real native profiles with a controlled broken process, never production files.
     for (const auto& vendor : {"P3", "CFSYS", "OrcaFilamentLibrary"}) {
-        fs::copy_file(resources / "profiles" / (std::string(vendor) + ".json"), directory / "profiles" / (std::string(vendor) + ".json"));
-        fs::copy(resources / "profiles" / vendor, directory / "profiles" / vendor, fs::copy_options::recursive);
+        const auto* root = std::string_view(vendor) == "OrcaFilamentLibrary" ? "profiles" : "private_machines";
+        const auto index = std::string(vendor) + ".json";
+        fs::copy_file(resources / root / index, directory / root / index);
+        fs::copy(resources / root / vendor, directory / root / vendor, fs::copy_options::recursive);
     }
-    std::ifstream manifest_file(directory / "profiles/P3.json");
+    std::ofstream(directory / "profiles/CFSYS.json") << "{ obsolete public index";
+    std::ifstream manifest_file(directory / "private_machines/P3.json");
     nlohmann::json manifest; manifest_file >> manifest;
-    const auto process = directory / "profiles/P3" / manifest.at("process_list").at(0).at("sub_path").get<std::string>();
+    const auto process = directory / "private_machines/P3" / manifest.at("process_list").at(0).at("sub_path").get<std::string>();
     std::ofstream(process) << "{ broken json";
     libslicer::LibraryOptions options;
     options.resource_directory = directory.string(); options.vendors = {"P3", "CFSYS"};
@@ -3626,7 +3725,7 @@ TEST_CASE("on demand printer queries do not parse unused process files and failu
     auto lazy = libslicer::Library::open(options, libslicer::PresetLoadingMode::OnDemand);
     REQUIRE(lazy);
     REQUIRE_FALSE(lazy->printer_presets("P3", "0.4").empty());
-    REQUIRE(lazy->machine_models().size() == 2);
+    REQUIRE(lazy->machine_models().size() == 3);
     libslicer::ConfigSelection current; current.machine_model_id = "CFSYS Alpha500 Printer"; current.machine_variant_id = "0.4";
     REQUIRE(lazy->activate_config(current).success);
     const auto revision = lazy->configuration_revision();
@@ -4505,7 +4604,7 @@ TEST_CASE("fiber rounding uses preset radii and preserves independent overrides"
     selection.filament_preset_ids={"CFSYS CIRON","CFSYS CCF"};
     selection.filament_physical_tools={0,1};
     std::ifstream preset_file(std::filesystem::path(LIBSLICER_TEST_RESOURCE_DIR)
-        / "profiles" / "CFSYS" / "process" / (selection.process_preset_id + ".json"));
+        / "private_machines" / "CFSYS" / "process" / (selection.process_preset_id + ".json"));
     REQUIRE(preset_file.good());
     const auto preset=nlohmann::json::parse(preset_file);
     const auto contour_radius=preset.at("fiber_contour_bend_radius").get<std::string>();

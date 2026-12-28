@@ -164,10 +164,17 @@ internal `Slic3r` APIs; it is not part of the installed SDK.
 
 ## Runtime resources and API behavior
 
-Ship the installed `share/libslicer` directory with the library. It contains the
-OrcaFilamentLibrary, Flashforge, BBL, Ideaformer, CFSYS, and P3 profile bundles,
-bed images, and nozzle metadata. The source `resources/` directory contains
-additional data; installation deliberately selects a subset.
+Ship the installed `share/libslicer` directory with the library. It contains
+OrcaFilamentLibrary, Flashforge, BBL, and Ideaformer under `profiles/`, and the
+CFSYS and P3 vendor bundles under `private_machines/`. The resource root also
+contains bed images and nozzle metadata. Use a clean prefix when installing
+the layout over an SDK release that shipped CFSYS and P3 under `profiles/`.
+
+`Library::machine_models()` includes models from both directories.
+`Library::private_machine_models()` returns the subset from
+`private_machines/`, filtered by the same `LibraryOptions::vendors` selection.
+A private vendor bundle takes precedence over an index with the same vendor ID
+under `profiles/`. The shared OrcaFilamentLibrary is loaded from `profiles/`.
 
 `Library::open()` initializes internal resource paths. Without an explicit
 directory, discovery checks executable-relative paths on macOS/Linux (including
@@ -684,7 +691,7 @@ orca_plater_tests "[orca_plater]~[slice]"            # 独立验证参数与场�
 
 ## 连续纤维与擦拭塔
 
-耗材参数 `filament_exclude_from_wipe_tower` 使用逐耗材布尔值。缺失或全为 false 时沿用原生塔流程；仅实际使用的材料显式排除时，启用排除调度。只有 `CFSYS/filament/fdm_filament_ccf.json` 写入 true，普通耗材、机器和工艺预设不写此字段。纤维预设中的 true 当前锁定，设置接口可显示但不能关闭；不根据材料类型或物理喷头编号补写参数。
+耗材参数 `filament_exclude_from_wipe_tower` 使用逐耗材布尔值。缺失或全为 false 时沿用原生塔流程；仅实际使用的材料显式排除时，启用排除调度。只有 `resources/private_machines/CFSYS/filament/fdm_filament_ccf.json` 写入 true，普通耗材、机器和工艺预设不写此字段。纤维预设中的 true 当前锁定，设置接口可显示但不能关闭；不根据材料类型或物理喷头编号补写参数。
 
 两种原生塔均复用原有几何生成。被排除材料保留模型路径和真实换头，不执行塔上卸料、ramming、出料或最终清料。切回普通材料后使用独立的 prime-only 动作，支持一种普通材料与一种纤维共同打印；必要的塔结构层由普通材料维持。无可参与材料、或指定被排除材料作为塔材料时返回诊断。新参数会使塔调度与相关执行缓存失效，不强制重切模型几何。
 
