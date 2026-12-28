@@ -3698,6 +3698,45 @@ TEST_CASE("private machine indexes resolve installed presets", "[libslicer_api][
     CHECK_FALSE(public_library->printer_presets("Flashforge AD5X", "0.4").empty());
 }
 
+#ifdef _WIN32
+TEST_CASE("private vendor discovery resolves Windows index aliases once", "[libslicer_api][private-catalog-review]")
+{
+    namespace fs = std::filesystem;
+    const auto directory = fs::temp_directory_path() /
+        ("libslicer-vendor-alias-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup { fs::path path; ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); } } cleanup{directory};
+    const auto private_directory = directory / "private_machines";
+    const auto public_directory = directory / "profiles";
+    fs::create_directories(private_directory);
+    fs::create_directories(public_directory);
+    const auto* installed = std::getenv("LIBSLICER_TEST_INSTALLED_RESOURCES");
+    const auto source = fs::u8path(installed ? installed : LIBSLICER_TEST_RESOURCE_DIR) / "private_machines";
+    fs::copy_file(source / "CFSYS.json", private_directory / "CFSYS.json");
+    if (!fs::is_regular_file(private_directory / "cfsys.json"))
+        SKIP("This regression requires a case-insensitive Windows test directory");
+    fs::copy(source / "CFSYS", private_directory / "CFSYS", fs::copy_options::recursive);
+    std::ofstream(public_directory / "cfsys.json") << "{ obsolete public index";
+
+    libslicer::LibraryOptions options;
+    options.resource_directory = directory.string();
+    SECTION("automatic discovery") {}
+    SECTION("explicit alias") { options.vendors = {"cfsys"}; }
+    SECTION("explicit aliases of the same index") { options.vendors = {"cfsys", "CFSYS"}; }
+    auto library = libslicer::Library::open(options, libslicer::PresetLoadingMode::OnDemand);
+    REQUIRE(library);
+    CHECK(library->machine_models().size() == 2);
+    CHECK(library->private_machine_models().size() == 2);
+    for (const auto& machine : library->private_machine_models())
+        CHECK(machine.vendor_id == "CFSYS");
+    libslicer::ConfigSelection selection;
+    selection.machine_model_id = "A500 neo";
+    selection.machine_variant_id = "0.4";
+    const auto config = library->create_config(selection);
+    REQUIRE(config.success);
+    CHECK(config.selection.printer_preset_id == "A500 neo 0.4 nozzle");
+}
+#endif
+
 TEST_CASE("on demand printer queries do not parse unused process files and failures stay atomic", "[libslicer_api][startup-presets]")
 {
     namespace fs = std::filesystem;
@@ -7309,6 +7348,93 @@ TEST_CASE("project reset changes an embedded printer before consuming the bed sn
     }
     CHECK(library->active_config_snapshot()->value("printer_settings_id")==child);
     std::filesystem::remove(source);std::filesystem::remove(embedded);
+}
+
+TEST_CASE("private machine projects compare the installed bed before sizing plates",
+          "[libslicer_api][private-catalog-review]")
+{
+    namespace fs = std::filesystem;
+    const std::string model = GENERATE("CFSYS Alpha500 Printer", "A500 neo");
+    CAPTURE(model);
+    libslicer::LibraryOptions options;
+    const auto* installed = std::getenv("LIBSLICER_TEST_INSTALLED_RESOURCES");
+    options.resource_directory = installed ? installed : LIBSLICER_TEST_RESOURCE_DIR;
+    options.vendors = {"CFSYS"};
+    auto library = libslicer::Library::open(options, libslicer::PresetLoadingMode::OnDemand);
+    REQUIRE(library);
+    const auto private_bed = fs::absolute(fs::u8path(options.resource_directory) /
+                                          "private_machines/CFSYS/CF1-bed.stl").lexically_normal();
+    REQUIRE(fs::is_regular_file(private_bed));
+    REQUIRE_FALSE(fs::exists(fs::u8path(options.resource_directory) / "profiles/CFSYS/CF1-bed.stl"));
+    const auto missing_bed = private_bed.parent_path() / "missing-project-bed.stl";
+    REQUIRE_FALSE(fs::exists(missing_bed));
+    const auto serialized_path = [](const fs::path& path) {
+        // ConfigOptionString escapes backslashes inside the JSON string.
+        const auto quoted = nlohmann::json(path.u8string()).dump();
+        return quoted.substr(1, quoted.size() - 2);
+    };
+    const auto private_bed_value = serialized_path(private_bed);
+    const auto missing_bed_value = serialized_path(missing_bed);
+
+    libslicer::ConfigSelection selection;
+    selection.machine_model_id = model;
+    selection.machine_variant_id = "0.4";
+    selection.process_preset_id = "0.20mm Standard @CFSYS";
+    REQUIRE(library->activate_config(selection).success);
+    const auto original = *library->active_config_snapshot();
+    const auto parent = library->active_config()->selection.printer_preset_id;
+    libslicer::ProjectBedContext bed;
+    bed.maximum_x = 435;
+    bed.maximum_y = 355;
+    bed.axes_length_mm = 50.8f;
+    const std::array<int, 3> captured{441, 361, 508};
+    const std::array<int, 3> refreshed{435, 355, 508};
+    bed.native_plate_size = captured;
+
+    const std::string child = "Private bed project printer";
+    const auto read_with_embedded_bed = [&](const std::string& bed_value) {
+        const auto embedded = project_candidate_fixture(original, false, {
+            {"printer_settings_id", child}, {"bed_custom_model", bed_value},
+            {"inherits_group", "\"\";\"\";\"" + parent + "\""},
+            {"different_settings_to_system", "\"\";\"\";\"bed_custom_model\""}});
+        const nlohmann::json preset = {
+            {"name", child}, {"printer_settings_id", child}, {"inherits", parent},
+            {"printer_model", model}, {"bed_custom_model", bed_value},
+            {"type", "machine"}, {"version", "2.0.0.0"}, {"from", "project"}};
+        rewrite_project_fixture(embedded, {{"Metadata/machine_settings_1.config", preset.dump()}});
+        libslicer::ProjectReadRequest request{embedded.string(), libslicer::ProjectReadMode::Project};
+        request.bed = bed;
+        auto result = library->read_project(request);
+        fs::remove(embedded);
+        REQUIRE(result.success);
+        REQUIRE(result.load_config);
+        CHECK(result.configuration.snapshot().value("printer_settings_id") == child);
+        CHECK(result.configuration.snapshot().value("bed_custom_model").value_or("") == bed_value);
+        REQUIRE_FALSE(result.scene->plates.empty());
+        return result;
+    };
+
+    SECTION("a project using the same STL preserves cached plate dimensions") {
+        const auto result = read_with_embedded_bed(private_bed_value);
+        CHECK(result.scene->plates.front().native_size_mm == captured);
+    }
+    SECTION("importing and resetting an embedded printer with a missing custom STL refreshes plate dimensions") {
+        const auto prepared = read_with_embedded_bed(missing_bed_value);
+        CHECK(prepared.scene->plates.front().native_size_mm == refreshed);
+        REQUIRE(library->install_configuration(prepared.configuration, library->configuration_revision()).success);
+
+        const auto source = project_candidate_fixture(*library->active_config_snapshot(), false, {}, "CAD-1.0");
+        rewrite_project_fixture(source, {}, {"Metadata/project_settings.config"});
+        libslicer::ProjectReadRequest request{source.string(), libslicer::ProjectReadMode::Project};
+        request.bed = bed;
+        const auto result = library->read_project(request);
+        fs::remove(source);
+        REQUIRE(result.success);
+        CHECK_FALSE(result.load_config);
+        CHECK(result.configuration.snapshot().value("printer_settings_id") == parent);
+        REQUIRE_FALSE(result.scene->plates.empty());
+        CHECK(result.scene->plates.front().native_size_mm == refreshed);
+    }
 }
 
 TEST_CASE("native preset preparation failures keep configuration edits atomic", "[libslicer_api][project-candidate]") {

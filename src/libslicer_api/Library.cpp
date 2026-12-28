@@ -153,6 +153,22 @@ struct VendorSource {
     fs::path directory;
 };
 
+std::string private_vendor_id(const fs::path& index, const std::vector<std::string>& discovered)
+{
+    const auto requested = index.stem().string();
+    if (std::find(discovered.begin(), discovered.end(), requested) != discovered.end())
+        return requested;
+
+    // A spelling accepted by the filesystem can refer to an index listed
+    // under a different name. Use its directory entry's vendor ID.
+    for (const auto& vendor : discovered) {
+        std::error_code error;
+        if (fs::equivalent(index, index.parent_path() / (vendor + ".json"), error))
+            return vendor;
+    }
+    return requested;
+}
+
 double nozzle_diameter(const std::string& variant)
 {
     try {
@@ -2761,7 +2777,8 @@ void apply_plate_semantics(Slic3r::Model& model, Slic3r::DynamicPrintConfig& con
 // PartPlateList::reset_size(int,int,int). In particular, do not retain .25 mm
 // or infer a stride directly from a floating-point printable-area width.
 // Bed3D::detect_type and its effective STL check, without rendering/UI state.
-std::pair<bool,std::string> project_bed_model(Slic3r::PresetBundle& bundle,const Slic3r::DynamicPrintConfig& config) {
+std::pair<bool,std::string> project_bed_model(Slic3r::PresetBundle& bundle,
+    const Slic3r::DynamicPrintConfig& config, const std::vector<VendorSource>& sources) {
     using namespace Slic3r;
     const auto shape=make_counter_clockwise(config.option<ConfigOptionPoints>("printable_area")->values);
     bool system=false;std::string model;
@@ -2774,6 +2791,20 @@ std::pair<bool,std::string> project_bed_model(Slic3r::PresetBundle& bundle,const
         if(!model.empty()){system=true;break;}
     }
     if(const auto* custom=config.option<ConfigOptionString>("bed_custom_model");custom&&!custom->value.empty())model=custom->value;
+    else if (system) {
+        // The native helpers already check data_dir()/vendor/ before
+        // returning a bundled path. Rebase that bundled path to its index root.
+        const auto profiles = fs::u8path(Slic3r::resources_dir()) / "profiles";
+        const auto relative = fs::u8path(model).lexically_relative(profiles);
+        if (relative.has_parent_path() && *relative.begin() != "..") {
+            const auto vendor = relative.begin()->u8string();
+            const auto source = std::find_if(sources.begin(), sources.end(), [&](const VendorSource& candidate) {
+                return candidate.id == vendor;
+            });
+            if (source != sources.end() && source->directory != profiles)
+                model = (source->directory / relative).lexically_normal().u8string();
+        }
+    }
     std::error_code error;auto extension=fs::u8path(model).extension().string();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return char(std::tolower(c));});
     if(extension!=".stl" || !fs::exists(fs::u8path(model),error) || error)model.clear();
@@ -3689,13 +3720,12 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoad
 
         const fs::path profiles_directory = fs::path(library->impl_->resource_directory) / "profiles";
         const fs::path private_directory = profiles_directory.parent_path() / "private_machines";
+        const auto private_vendors = discover_vendors(private_directory);
         std::vector<std::string> vendors = options.vendors;
         if (vendors.empty()) {
             vendors = discover_vendors(profiles_directory);
-            auto private_vendors = discover_vendors(private_directory);
             vendors.insert(vendors.end(), private_vendors.begin(), private_vendors.end());
             std::sort(vendors.begin(), vendors.end());
-            vendors.erase(std::unique(vendors.begin(), vendors.end()), vendors.end());
         }
         if (vendors.empty()) {
             throw std::runtime_error("libslicer contains no vendor preset bundles");
@@ -3716,14 +3746,20 @@ std::unique_ptr<Library> Library::open(const LibraryOptions& options, PresetLoad
                 Slic3r::ForwardCompatibilitySubstitutionRule::EnableSilent);
         }
         if (mode == PresetLoadingMode::Eager) profile_phase("load-vendor-json", filament_library);
-        for (const std::string& vendor : vendors) {
-            const auto index_file = vendor + ".json";
-            const bool is_private = fs::is_regular_file(private_directory / index_file);
+        std::set<fs::path> loaded_indexes;
+        for (const auto& requested : vendors) {
+            const auto index_file = requested + ".json";
+            const auto private_index = private_directory / index_file;
+            const bool is_private = fs::is_regular_file(private_index);
             const auto& vendor_root = is_private ? private_directory : profiles_directory;
+            const auto vendor = is_private ? private_vendor_id(private_index, private_vendors) : requested;
+            const auto index = vendor_root / (vendor + ".json");
             if (is_private && fs::is_regular_file(profiles_directory / index_file)) {
                 BOOST_LOG_TRIVIAL(warning) << "libslicer vendor " << vendor << ": using "
-                    << (vendor_root / index_file) << ", ignoring " << (profiles_directory / index_file);
+                    << index << ", ignoring " << (profiles_directory / index_file);
             }
+            if (!loaded_indexes.insert(index).second)
+                continue;
             auto presets = std::make_unique<Slic3r::PresetBundle>();
             profile_phase("construct-vendor-bundle", vendor.c_str());
             presets->load_vendor_configs_from_json(
@@ -6706,7 +6742,7 @@ ProjectReadResult Library::read_project(const ProjectReadRequest& request, const
         // Plater::load_project -> reset: discard embedded presets locally. The
         // document replacement itself is performed by the caller at commit.
         const auto entry_config=bundle.full_config();
-        const auto entry_bed_model=project_bed_model(bundle,entry_config);
+        const auto entry_bed_model=project_bed_model(bundle,entry_config,impl_->vendor_sources);
         if (result.replace_document) bundle.reset_project_embedded_presets();
         auto current=bundle.full_config();
         const auto sync_nozzle_count=[&] {
@@ -6727,7 +6763,7 @@ ProjectReadResult Library::read_project(const ProjectReadRequest& request, const
         }
         // force_print_bed_update still respects Bed3D::set_shape's equal-input
         // short-circuit. Preserve the caller's cached dimensions in that case.
-        const auto current_bed_model=project_bed_model(bundle,current);
+        const auto current_bed_model=project_bed_model(bundle,current,impl_->vendor_sources);
         const bool reset_bed_changed=result.replace_document &&
             (project_bed_inputs_changed(entry_config,current)||entry_bed_model!=current_bed_model||
              (request.bed&&(request.bed->shape_position_mm.x!=0||request.bed->shape_position_mm.y!=0)));
@@ -7159,7 +7195,7 @@ ProjectReadResult Library::read_project(const ProjectReadRequest& request, const
         // changes the axes length to the new volume. Project reset has already
         // refreshed the current printer's axes; consume that previous length.
         const auto loaded_plate_size=load_config &&
-            (project_bed_inputs_changed(current,resolved)||current_bed_model!=project_bed_model(bundle,resolved))
+            (project_bed_inputs_changed(current,resolved)||current_bed_model!=project_bed_model(bundle,resolved,impl_->vendor_sources))
             ? project_native_plate_size(machine.variant,current_axes):previous_plate_size;
         const double source_width=loaded_plate_size[0], source_depth=loaded_plate_size[1];
         std::vector<Vec3d> origins;
