@@ -325,6 +325,11 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources/calib"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/handy_models"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/i18n"
     DESTINATION "${LIBSLICER_INSTALL_RESOURCEDIR}")
+# Clear the old custom vendor before installing the upstream IdeaFormer files.
+# The two vendor names also refer to the same path on case-insensitive volumes.
+install(CODE
+    "file(REMOVE_RECURSE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${LIBSLICER_INSTALL_RESOURCEDIR}/profiles/Ideaformer\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${LIBSLICER_INSTALL_RESOURCEDIR}/profiles/Ideaformer.json\")"
+)
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/OrcaFilamentLibrary.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/profiles/Flashforge.json"

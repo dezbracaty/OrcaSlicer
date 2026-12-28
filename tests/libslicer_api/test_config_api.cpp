@@ -31,6 +31,47 @@
 #include <string_view>
 #include <vector>
 
+TEST_CASE("IdeaFormer preset slices through the upstream belt writer", "[libslicer_api][belt][slice]")
+{
+    libslicer::LibraryOptions options;
+    options.resource_directory = LIBSLICER_TEST_RESOURCE_DIR;
+    options.vendors = {"IdeaFormer"};
+    auto library = libslicer::Library::open(options);
+    REQUIRE(library);
+
+    libslicer::ConfigSelection selection;
+    selection.machine_model_id = "IdeaFormer IR3 V2";
+    selection.machine_variant_id = "0.4";
+    selection.process_preset_id = "0.20mm Standard @IdeaFormer IR3 V2";
+    selection.filament_preset_ids = {"Generic PLA @IdeaFormer IR3 V2"};
+    const auto configured = library->create_config(selection);
+    for (const auto& issue : configured.diagnostics)
+        UNSCOPED_INFO(issue.message);
+    REQUIRE(configured.success);
+    REQUIRE(configured.config);
+
+    libslicer::SliceRequest request;
+    request.config = configured.config->snapshot();
+    REQUIRE(request.config.value("belt_printer") == "1");
+    request.objects = {{std::string(LIBSLICER_TEST_DATA_DIR) + "/20mm_cube.obj", {}}};
+    const auto sliced = library->slice(request);
+    for (const auto& issue : sliced.diagnostics)
+        UNSCOPED_INFO(issue.message);
+    REQUIRE(sliced.success);
+    REQUIRE(sliced.summary.layer_count > 0);
+    REQUIRE(sliced.preview);
+    CHECK_FALSE(sliced.preview->segments.empty());
+    std::ifstream gcode(sliced.output.path);
+    REQUIRE(gcode.good());
+    std::string header(4096, '\0');
+    gcode.read(header.data(), header.size());
+    header.resize(static_cast<std::size_t>(gcode.gcount()));
+    CHECK(header.find("; belt_slice_rotation_angle = ") != std::string::npos);
+    CHECK(header.find("; belt_frame_tilt_decouple = ") != std::string::npos);
+    gcode.close();
+    std::filesystem::remove(sliced.output.path);
+}
+
 TEST_CASE("Bracket bearing preserves complete hole contours through source extraction", "[libslicer_api][slice][SourceStationIdentity]")
 {
     const int mode = GENERATE(0, 1, 2);
