@@ -1106,6 +1106,16 @@ TEST_CASE("H2C/A2L-era multi-nozzle and pre-heat config keys exist", "[config]")
     REQUIRE(config.option<ConfigOptionFloatsNullable>("filament_ramming_volumetric_speed")->values == std::vector<double>{-1});
 }
 
+TEST_CASE("Wipe tower filament-change prime volumes survive config loading", "[config]") {
+    Slic3r::DynamicPrintConfig config;
+    Slic3r::ConfigSubstitutionContext substitutions(Slic3r::ForwardCompatibilitySubstitutionRule::Enable);
+    config.set_deserialize("filament_prime_volume", "30,45", substitutions);
+
+    const auto* volumes = config.option<Slic3r::ConfigOptionFloats>("filament_prime_volume");
+    REQUIRE(volumes != nullptr);
+    CHECK(volumes->values == std::vector<double>{30., 45.});
+}
+
 SCENARIO("ConfigOptionVector::set_to_index with stride=1 copies values correctly", "[Config][set_to_index]") {
     GIVEN("A destination vector and a source vector with 3 values") {
         Slic3r::ConfigOptionFloats dest({0.0});

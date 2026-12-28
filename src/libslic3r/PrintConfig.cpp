@@ -10354,7 +10354,7 @@ bool PrintConfigDef::is_obsolete_key(const std::string& key)
         "retraction_distance_when_cut",
         "internal_bridge_support_thickness", "top_area_threshold", "reduce_wall_solid_infill","filament_load_time","filament_unload_time",
         "smooth_coefficient", "overhang_totally_speed", "silent_mode",
-        "overhang_speed_classic", "filament_prime_volume",
+        "overhang_speed_classic",
         // Upstream retired keys, kept in the shared legacy-filter entry point.
         "anisotropic_surfaces",
         "belt_preslice_global",
