@@ -2,10 +2,43 @@
 #include <cmath>
 #include <assert.h>
 #include "Utils.hpp"
+#include <math.h>
+#include "FlushVolPredictor.hpp"
 #include "FlushVolCalc.hpp"
 
 
 namespace Slic3r {
+
+// The flush calculator needs this pure conversion from the official GUI utility.
+// Keep the original arithmetic here so the static kernel has no wxWidgets dependency.
+static void RGB2HSV(float r, float g, float b, float* h, float* s, float* v)
+{
+    float Cmax = std::max(std::max(r, g), b);
+    float Cmin = std::min(std::min(r, g), b);
+    float delta = Cmax - Cmin;
+
+    if (std::abs(delta) < 0.001) {
+        *h = 0.f;
+    }
+    else if (Cmax == r) {
+        *h = 60.f * fmod((g - b) / delta, 6.f);
+    }
+    else if (Cmax == g) {
+        *h = 60.f * ((b - r) / delta + 2);
+    }
+    else {
+        *h = 60.f * ((r - g) / delta + 4);
+    }
+
+    if (std::abs(Cmax) < 0.001) {
+        *s = 0.f;
+    }
+    else {
+        *s = delta / Cmax;
+    }
+
+    *v = Cmax;
+}
 
 const int g_min_flush_volume_from_support = 700;
 const int g_flush_volume_to_support = 230;
@@ -59,8 +92,8 @@ static float DeltaHS_BBS(float h1, float s1, float v1, float h2, float s2, float
     return std::min(1.2f, dxy);
 }
 
-FlushVolCalculator::FlushVolCalculator(int min, int max, int flush_dataset, float multiplier)
-    :m_min_flush_vol(min), m_max_flush_vol(max), m_multiplier(multiplier), m_flush_dataset(flush_dataset)
+FlushVolCalculator::FlushVolCalculator(int min, int max, int flush_dataset)
+    :m_min_flush_vol(min), m_max_flush_vol(max), m_flush_dataset(flush_dataset)
 {
 }
 

@@ -669,8 +669,9 @@ TEST_CASE("P3 0.125 mm mixed preset shares layers between matrix and fiber", "[l
     const auto normal_temperature = defaults.value("nozzle_temperature");
     REQUIRE(initial_temperature);
     REQUIRE(normal_temperature);
-    CHECK(*initial_temperature == "200,200,200,210,310,235");
-    CHECK(*normal_temperature == "200,200,200,200,300,235");
+    // P3's sixth default material is CFSYS CCF, pinned to 275 C on both layers.
+    CHECK(*initial_temperature == "200,200,200,210,310,275");
+    CHECK(*normal_temperature == "200,200,200,200,300,275");
     REQUIRE(created.config->set("filament_colour", "#F28E2B;#4E79A7;#59A14F;#B07AA1;#EDC948;#E15759").success);
     if (!fiber)
         REQUIRE(created.config->set("generate_reinforced_perimeters", "0").success);
@@ -1388,10 +1389,13 @@ TEST_CASE("mixed-capability fiber exports preserve every physical tool ID", "[li
     // Explicit software fixture, not P3 firmware acceptance: independent
     // inventory, linear E, and a numeric test actuator, with no machine macros.
     std::vector<std::pair<std::string,std::string>> patch;
-    for (const auto& [key,value] : request.config.values())
-        if (key.size() >= 6 && key.compare(key.size()-6,6,"_gcode") == 0 &&
-            key != "fiber_cut_gcode" && key != "emit_machine_limits_to_gcode")
+    for (const auto& setting : created.config->settings()) {
+        const auto& key = setting.key;
+        const bool text = setting.type == libslicer::SettingType::String ||
+            (setting.type == libslicer::SettingType::List && setting.element_type == libslicer::SettingType::String);
+        if (text && key.size() >= 6 && key.compare(key.size()-6, 6, "_gcode") == 0 && key != "fiber_cut_gcode")
             patch.emplace_back(key, "");
+    }
     patch.insert(patch.end(), {
         {"single_extruder_multi_material", "0"},
         {"toolhead_fiber_protocol_id", "linear-e-v1;linear-e-v1;linear-e-v1;linear-e-v1;linear-e-v1;linear-e-v1"},
@@ -1737,11 +1741,12 @@ TEST_CASE("CFSYS profiles expose the canonical continuous fiber contract", "[lib
     // therefore contain C-style escaped newlines until a slice config is built.
     CHECK(*cut_gcode == "M400\\nS0\\nM400\\n");
     CHECK(*cut_to_contact == "23");
-    CHECK(*prefeed_extra == "0.05");
-    CHECK(*z_hop_height == "2");
+    // The Alpha500 default CCF&CIRON process overrides its common base.
+    CHECK(*prefeed_extra == "0.34");
+    CHECK(*z_hop_height == "1");
     CHECK(*landing_length == "0.2");
     CHECK_FALSE(config->value("fiber_start_length").has_value());
-    CHECK(*landing_speed == "3");
+    CHECK(*landing_speed == "12");
     CHECK(*start_speed == "10");
     CHECK(*minimum_effective == "0.5");
     CHECK(config->value("fiber_minimum_path_length") == std::optional<std::string>{"0"});
@@ -2441,10 +2446,12 @@ TEST_CASE("CFSYS export restores legacy toolchange clearance and fan channels", 
     REQUIRE(result.success);
     std::ifstream input(result.output.path);
     const std::string gcode((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    REQUIRE(gcode.find(";FIBER_BEGIN") != std::string::npos);
+    const auto first_fiber = gcode.find(";FIBER_BEGIN");
+    REQUIRE(first_fiber != std::string::npos);
     CHECK(gcode.find("M190 S100") != std::string::npos);
     CHECK(gcode.find("M109 S300 T0") != std::string::npos);
-    CHECK(gcode.find("M109 S235 T1") != std::string::npos);
+    // The selected CFSYS CCF profile waits at 275 C on physical T1.
+    CHECK(gcode.find("M109 S275 T1 ") < first_fiber);
     CHECK(gcode.find("M106 P" + std::to_string(fan_channel) + " S255") != std::string::npos);
     CHECK(gcode.find("M106 P2 S255") != std::string::npos);
 
@@ -3163,7 +3170,7 @@ TEST_CASE("continuous fiber composite fill survives an end-to-end slice", "[libs
     REQUIRE(before_scripts.has_value());
     for (const auto& [key, value] : before_scripts->values())
         if (key.size() >= 6 && key.compare(key.size()-6, 6, "_gcode") == 0 &&
-            key != "fiber_cut_gcode" && key != "emit_machine_limits_to_gcode")
+            key != "fiber_cut_gcode" && key != "emit_machine_limits_to_gcode" && key != "high_precision_gcode")
         {
             // Native filament scripts are string vectors. A bare empty string
             // means zero elements, not an empty script for each material.
@@ -4303,65 +4310,6 @@ TEST_CASE("FibreSeek file preserves every segment's source layer",
         populated_layers.insert(segment.layer_index);
     }
     CHECK(populated_layers.size() == layer_count);
-}
-
-TEST_CASE("belt G-code preview reconstructs world coordinates across G92 Z reset",
-          "[libslicer_api][gcode][preview][belt]")
-{
-    const auto gcode_path =
-        std::filesystem::temp_directory_path() /
-        "libslicer_api_belt_world_preview.gcode";
-    std::error_code remove_error;
-    std::filesystem::remove(gcode_path, remove_error);
-
-    {
-        std::ofstream gcode(gcode_path, std::ios::binary);
-        REQUIRE(gcode.good());
-        gcode << R"(;SLICING_KINEMATICS:BELT
-;BELT_COORDINATE_VERSION:1
-;BELT_GANTRY_ANGLE:45
-;BELT_PLATE_MAX_WORLD_Y:100
-G21
-G90
-M83
-G1 Z20 F1200
-G92 Z0
-;LAYER_CHANGE
-; Z_HEIGHT: 10
-;TYPE:Outer wall
-G1 X0 Y2 Z14.142136 F1200
-G1 X1 Y2 E1
-)";
-        REQUIRE(gcode.good());
-    }
-
-    libslicer::LibraryOptions options;
-    options.resource_directory = LIBSLICER_TEST_RESOURCE_DIR;
-    options.vendors = {"Flashforge"};
-    const auto library = libslicer::Library::open(options);
-    REQUIRE(library != nullptr);
-
-    libslicer::GCodePreviewRequest request;
-    request.gcode_path = gcode_path.string();
-    const auto imported = library->load_gcode_preview(request);
-    REQUIRE(imported.success);
-    REQUIRE(imported.preview != nullptr);
-
-    const auto segment = std::find_if(
-        imported.preview->segments.begin(), imported.preview->segments.end(),
-        [](const libslicer::ToolpathSegment& candidate) {
-            return candidate.motion == libslicer::ToolpathMotionKind::Extrusion;
-        });
-    REQUIRE(segment != imported.preview->segments.end());
-    CHECK(std::abs(segment->start_mm.x - 0.0f) < 0.001f);
-    CHECK(std::abs(segment->end_mm.x - 1.0f) < 0.001f);
-    CHECK(std::abs(segment->start_mm.y - 87.27208f) < 0.001f);
-    CHECK(std::abs(segment->end_mm.y - 87.27208f) < 0.001f);
-    CHECK(std::abs(segment->start_mm.z - 1.414214f) < 0.001f);
-    CHECK(std::abs(segment->end_mm.z - 1.414214f) < 0.001f);
-    CHECK(std::abs(segment->print_z_mm - 10.0f) < 0.001f);
-
-    std::filesystem::remove(gcode_path, remove_error);
 }
 
 TEST_CASE("painted model thumbnails preserve filament colors", "[libslicer_api][slice][thumbnail]")

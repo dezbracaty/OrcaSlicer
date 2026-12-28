@@ -1,35 +1,30 @@
 #ifndef slic3r_TriangleMeshSlicer_hpp_
 #define slic3r_TriangleMeshSlicer_hpp_
 
+#include <cstdint>
+#include <cstddef>
 #include <functional>
+#include <utility>
 #include <vector>
+#include <admesh/stl.h>
+
+#include "Point.hpp"
 #include "Polygon.hpp"
 #include "ExPolygon.hpp"
-#include "TriangleMesh.hpp"
 
 namespace Slic3r {
-
-struct OrientedSliceFrame
-{
-    Vec3d origin_world { Vec3d::Zero() };
-    Vec3d axis_u       { Vec3d::UnitX() };
-    Vec3d axis_v       { Vec3d::UnitY() };
-    Vec3d normal       { Vec3d::UnitZ() };
-
-    bool valid(double epsilon = 1e-8) const noexcept;
-};
 
 struct MeshSlicingParams
 {
     enum class SlicingMode : uint32_t {
         // Regular slicing, maintain all contours and their orientation.
-        // slice_mesh_ex() applies ClipperLib::pftNonZero rule to the result of slice_mesh().
+        // slice_mesh_ex() applies pftNonZero rule to the result of slice_mesh().
         Regular,
         // For slicing 3DLabPrints plane models (aka to be compatible with S3D default strategy).
-        // slice_mesh_ex() applies ClipperLib::pftEvenOdd rule. slice_mesh() slices EvenOdd as Regular.
+        // slice_mesh_ex() applies pftEvenOdd rule. slice_mesh() slices EvenOdd as Regular.
         EvenOdd,
         // Maintain all contours, orient all contours CCW.
-        // slice_mesh_ex() applies ClipperLib::pftNonZero rule, thus holes will be closed.
+        // slice_mesh_ex() applies pftNonZero rule, thus holes will be closed.
         Positive,
         // Orient all contours CCW and keep only the contour with the largest area.
         // This mode is useful for slicing complex objects in vase mode.
@@ -83,18 +78,6 @@ Polygons                        slice_mesh(
 std::vector<ExPolygons>         slice_mesh_ex(
     const indexed_triangle_set       &mesh,
     const std::vector<float>         &zs,
-    const MeshSlicingParamsEx        &params,
-    std::function<void()>             throw_on_cancel = []{});
-
-// Slice the original mesh with planes expressed in a world-space orthonormal
-// frame. local_to_world is the real model transform. output_offset is a fixed
-// per-object U/V centering offset and must not vary between layers.
-std::vector<ExPolygons>         slice_mesh_ex_oriented(
-    const indexed_triangle_set       &mesh,
-    const std::vector<float>         &slice_positions,
-    const Transform3d                &local_to_world,
-    const OrientedSliceFrame         &frame,
-    const Vec2d                      &output_offset,
     const MeshSlicingParamsEx        &params,
     std::function<void()>             throw_on_cancel = []{});
 

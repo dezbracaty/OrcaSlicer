@@ -175,6 +175,7 @@ list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_FETCH_CACHE}")
 # ----------------------------------------------------------------------------
 
 include(${_deps_root}/ZLIB/ZLIB.cmake)
+include(${_deps_root}/Assimp/Assimp.cmake)
 include(${_deps_root}/PNG/PNG.cmake)
 include(${_deps_root}/EXPAT/EXPAT.cmake)
 include(${_deps_root}/Boost/Boost.cmake)

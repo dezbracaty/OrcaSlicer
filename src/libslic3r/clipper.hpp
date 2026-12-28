@@ -23,4 +23,12 @@
 #undef CLIPPERLIB_NAMESPACE_PREFIX
 #undef CLIPPERLIB_INTPOINT_TYPE
 
+#include "ExPolygon.hpp"
+
+namespace Slic3r {
+// Retain the certified fiber offset kernel's non-zero winding and hole nesting.
+ExPolygons clipper6_union_to_expolygons(const ClipperLib::Paths& paths);
+double clipper6_outside_length(const Polyline& line, const ExPolygons& area);
+} // namespace Slic3r
+
 #endif // slic3r_clipper_hpp
