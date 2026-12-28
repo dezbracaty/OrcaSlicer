@@ -7739,6 +7739,9 @@ TEST_CASE("Fiber landing calibration emits a separate fourth layer of ordered sa
     REQUIRE(configured);
     REQUIRE(configured.config->set("filament_colour", "#F28E2B;#111111").success);
     REQUIRE(configured.config->set("use_relative_e_distances", "1").success);
+    // Use an explicit landing-test temperature for each slot. The shipping CCF
+    // preset can change independently of the tool-binding and heater-ordering test.
+    REQUIRE(configured.config->set("nozzle_temperature", parameter == 2 ? "245,300" : "300,235").success);
     SliceRequest ordinary;
     ordinary.config = configured.config->snapshot();
     ordinary.objects = {fiber_infill_block()};
@@ -7771,7 +7774,6 @@ TEST_CASE("Fiber landing calibration emits a separate fourth layer of ordered sa
         const bool automatic_width = parameter == 2;
         if (automatic_width) {
             REQUIRE(configured.config->set("nozzle_diameter", "0.4,0.8").success);
-            REQUIRE(configured.config->set("nozzle_temperature", "245,300").success);
             REQUIRE(configured.config->set("nozzle_temperature_initial_layer", "250,300").success);
             REQUIRE(configured.config->set("filament_flow_ratio", "1.04,0.99").success);
             REQUIRE(configured.config->set("filament_max_volumetric_speed", "1.2,16").success);

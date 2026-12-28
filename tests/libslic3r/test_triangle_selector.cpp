@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -171,38 +172,39 @@ TEST_CASE("A valid paint stream with nested splits round-trips bit for bit", "[T
     REQUIRE(restored.serialize() == data);
 }
 
-TEST_CASE("A truncated or malformed paint stream drops only the damaged triangle", "[TriangleSelector][Regression]")
+TEST_CASE("A truncated or malformed 3MF paint record drops only the damaged triangle", "[TriangleSelector][Regression]")
 {
-    struct Case { const char *name; std::vector<int> nibbles; };
+    struct Case { const char *name; const char *record; };
     const auto c = GENERATE(values<Case>({
-        {"three-side split missing two children", {0b0011, 0b1000, 0b1000}},
-        {"leaf missing its state nibble",         {0b1100}},
-        {"leaf missing its second state nibble",  {0b1100, 0b1111}},
-        {"splits nested past the end",            {0b0011, 0xF, 0xF, 0xF, 0xF, 0xF, 0xF, 0xF, 0xF,
-                                                    0xF, 0xF, 0xF, 0xF, 0xF, 0xF, 0xF, 0xF}},
-        {"one-side split of the nonexistent side 3", {0b1101, 0b1000, 0b1000}},
+        {"three-side split missing two children", "883"},
+        {"leaf missing its state nibble", "C"},
+        {"leaf missing its second state nibble", "FC"},
+        {"splits nested past the end", "11111111111111113"},
+        {"one-side split of the nonexistent side 3", "88D"},
+        {"unindexed tree after a valid leaf", "84"},
+        {"three-side split with a special side", "00007"},
+        {"leaf with a state beyond the maximum", "FFC"},
     }));
     INFO(c.name);
 
     const TriangleMesh mesh = test_mesh();
-    TriangleSelector   intact(mesh);
+    Model model;
+    auto& annotation = model.add_object()->add_volume(TriangleMesh(mesh))->mmu_segmentation_facets;
+    annotation.set_triangle_from_string(0, "8");
+    REQUIRE_NOTHROW(annotation.set_triangle_from_string(1, c.record));
+    annotation.set_triangle_from_string(2, "4");
+    CHECK(annotation.get_triangle_as_string(1).empty());
+
+    const auto& data = annotation.get_data();
+    REQUIRE_NOTHROW(data.validate(mesh.its.indices.size()));
+    CHECK(TriangleSelector::has_facets(data, EnforcerBlockerType::Extruder1));
+    CHECK(TriangleSelector::has_facets(data, EnforcerBlockerType::Extruder2));
+    CHECK_FALSE(TriangleSelector::has_facets(data, EnforcerBlockerType::Extruder3));
+
+    TriangleSelector intact(mesh);
     intact.set_facet(0, EnforcerBlockerType::Extruder2);
-
-    // Triangle 0 stays intact, triangle 1 carries the damaged stream.
-    TriangleSelector::TriangleSplittingData data = intact.serialize();
-    data.triangles_to_split.emplace_back(1, int(data.bitstream.size()));
-    const std::vector<bool> damaged = pack_nibbles(c.nibbles);
-    data.bitstream.insert(data.bitstream.end(), damaged.begin(), damaged.end());
-
+    intact.set_facet(2, EnforcerBlockerType::Extruder1);
     TriangleSelector restored(mesh);
     REQUIRE_NOTHROW(restored.deserialize(data));
-    // Triangle 1 unwinds completely, so the selector holds exactly the intact paint.
     REQUIRE(restored.serialize() == intact.serialize());
-
-    REQUIRE_NOTHROW(TriangleSelector::has_facets(data, EnforcerBlockerType::Extruder3));
-
-    TriangleSelector::TriangleSplittingData recomputed = data;
-    recomputed.reset_used_states();
-    REQUIRE_FALSE(recomputed.update_used_states(0));
-    REQUIRE(std::none_of(recomputed.used_states.begin(), recomputed.used_states.end(), [](bool used) { return used; }));
 }

@@ -50,9 +50,10 @@ else()
     message(STATUS "   未指定构建类型，默认使用 Debug")
 endif()
 
-set(OPENCV_BUILD_DIR "${OPENCV_CACHE_DIR}/${FETCH_CACHE_ARCH}/build-${OPENCV_ACTUAL_BUILD_TYPE}")
-
-set(OPENCV_INSTALL_DIR "${OPENCV_CACHE_DIR}/${FETCH_CACHE_ARCH}/install-${OPENCV_ACTUAL_BUILD_TYPE}")
+# The previous cache only supports PNG. Reuse sources and archives, and keep
+# builds with JPEG support separate so an older install cannot mask the codec.
+set(OPENCV_BUILD_DIR "${OPENCV_CACHE_DIR}/${FETCH_CACHE_ARCH}/build-${OPENCV_ACTUAL_BUILD_TYPE}-jpeg")
+set(OPENCV_INSTALL_DIR "${OPENCV_CACHE_DIR}/${FETCH_CACHE_ARCH}/install-${OPENCV_ACTUAL_BUILD_TYPE}-jpeg")
 set(OPENCV_SOURCE_DIR "${OPENCV_CACHE_DIR}/src")
 set(OPENCV_ZIP_FILE "${OPENCV_CACHE_DIR}/opencv-${OPENCV_VERSION}.tar.gz")
 
@@ -406,7 +407,7 @@ elseif(OPENCV_STATUS STREQUAL "SOURCE_ONLY")
             -DWITH_OPENJPEG=OFF
             -DWITH_QUIRC=OFF
             -DWITH_OpenCV=OFF
-            -DWITH_JPEG=OFF
+            -DWITH_JPEG=ON
             -DWITH_WEBP=OFF
             -DENABLE_PRECOMPILED_HEADERS=OFF
             -DINSTALL_TESTS=OFF

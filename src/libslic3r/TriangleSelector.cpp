@@ -2004,6 +2004,10 @@ bool TriangleSelector::TriangleSplittingData::update_used_states(const size_t bi
         return false;
     if (bitstream_start_idx == bitstream.size())
         return true;
+    // The 3MF reader appends one indexed triangle at a time. Extra nibbles in
+    // that record cannot be interpreted as additional trees without roots.
+    const bool reading_last_facet = !triangles_to_split.empty() &&
+        size_t(triangles_to_split.back().bitstream_start_idx) == bitstream_start_idx;
     int      ibit   = static_cast<int>(bitstream_start_idx);
     uint64_t states = 0;
     do {
@@ -2014,7 +2018,7 @@ bool TriangleSelector::TriangleSplittingData::update_used_states(const size_t bi
                 return false;
 
             if (const int num_of_split_sides = code & 0b11; num_of_split_sides != 0) {
-                if (!split_code_valid(code))
+                if (!split_code_valid(code) || (num_of_split_sides == 3 && code != 3))
                     return false;
                 pending_nodes += num_of_split_sides + 1;
                 continue;
@@ -2033,9 +2037,13 @@ bool TriangleSelector::TriangleSplittingData::update_used_states(const size_t bi
                     facet_state = nibble + 18;
                 }
             }
+            if (facet_state > int(EnforcerBlockerType::ExtruderMax))
+                return false;
             states |= uint64_t(1) << facet_state;
         }
-    } while (static_cast<size_t>(ibit) < this->bitstream.size());
+    } while (!reading_last_facet && size_t(ibit) < bitstream.size());
+    if (size_t(ibit) != bitstream.size())
+        return false;
 
     // The leaf encoding tops out at state 33, so every state fits the 64-bit mask.
     for (size_t state_idx = 0; state_idx < std::min<size_t>(this->used_states.size(), 64); ++state_idx)

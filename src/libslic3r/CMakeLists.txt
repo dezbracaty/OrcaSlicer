@@ -782,6 +782,14 @@ set(OCCT_LIBS
     TKMath
     TKernel
 )
+if(TARGET TKService AND OpenCASCADE_WITH_FREETYPE)
+    get_target_property(_occt_service_type TKService TYPE)
+    if(_occt_service_type STREQUAL "STATIC_LIBRARY")
+        # OCCT 7.6's static TKService export omits its FreeType dependency.
+        find_package(Freetype REQUIRED)
+        set_property(TARGET TKService APPEND PROPERTY INTERFACE_LINK_LIBRARIES Freetype::Freetype)
+    endif()
+endif()
 # The CAD kernel is the only consumer of OCCT's ModelingAlgorithms module: TKFillet
 # (BRepFilletAPI), TKOffset (BRepOffsetAPI) and TKBool, which the other two need.
 #

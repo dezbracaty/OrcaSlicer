@@ -433,7 +433,19 @@ TEST_CASE("3mf geometry and project configuration match native import processing
                 CHECK(actual.load_config==effective_config);
                 if(effective_config&&!loaded.empty()) {
                     if(!presets.empty())bundle.load_project_embedded_presets(presets,ForwardCompatibilitySubstitutionRule::Enable);
-                    DynamicPrintConfig config;config.apply(FullPrintConfig::defaults());auto file_config=loaded;config+=std::move(file_config);Preset::normalize(config);
+                    auto file_config = loaded;
+                    const auto* tower_x = loaded.opt<ConfigOptionFloats>("wipe_tower_x");
+                    const auto* tower_y = loaded.opt<ConfigOptionFloats>("wipe_tower_y");
+                    const size_t x_count = tower_x ? tower_x->size() : 0;
+                    const size_t y_count = tower_y ? tower_y->size() : 0;
+                    const size_t plate_count = std::max({size_t(1), plates.size(), x_count, y_count});
+                    auto& tower_modes = file_config.option<ConfigOptionEnumsGeneric>("wipe_tower_position_mode", true)->values;
+                    // The SDK preserves authored legacy tower coordinates as manual positions.
+                    if (!loaded.has("wipe_tower_position_mode") && (x_count || y_count))
+                        tower_modes.assign(plate_count, int(WipeTowerPositionMode::Manual));
+                    else if (tower_modes.size() < plate_count)
+                        tower_modes.resize(plate_count, tower_modes.empty() ? int(WipeTowerPositionMode::Auto) : tower_modes.front());
+                    DynamicPrintConfig config;config.apply(FullPrintConfig::defaults());config+=std::move(file_config);Preset::normalize(config);
                     if((type==En3mfType::From_BBS||type==En3mfType::From_Orca)&&version<Semver(2,0,0)) {
                         const auto count=config.option<ConfigOptionStrings>("filament_colour",true)->size();
                         if(auto* prime=config.option<ConfigOptionFloats>("filament_prime_volume");prime&&!prime->values.empty()&&count>1)prime->values.resize(count,prime->values.front());
@@ -465,9 +477,12 @@ TEST_CASE("3mf geometry and project configuration match native import processing
                 std::vector<std::string> mismatches;
                 for(const auto& key:expected.keys()) {
                     const auto value=converted.value(key);
-                    if(!value || *value!=expected.option(key)->serialize())mismatches.push_back(key);
+                    const auto reference = expected.option(key)->serialize();
+                    if (!value || *value != reference) {
+                        mismatches.push_back(key);
+                        UNSCOPED_INFO(key << " native=" << reference << " SDK=" << value.value_or("<missing>"));
+                    }
                 }
-                for(const auto& key:mismatches)UNSCOPED_INFO("Native project config differs: "<<key);
                 const auto expected_colors=expected.option("filament_colour")->serialize();
                 const auto actual_colors=converted.value("filament_colour");
                 CAPTURE(mismatches,expected_colors,actual_colors);CHECK(mismatches.empty());

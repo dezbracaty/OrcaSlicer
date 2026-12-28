@@ -142,9 +142,13 @@ SliceResult slice_to_gcode(const Model &model, const DynamicPrintConfig &config)
     slice_result.has_wipe_tower_tool_ordering = has_wipe_tower_tool_ordering;
     slice_result.total_toolchanges = print.print_statistics().total_toolchanges;
     slice_result.support_layer_count = support_layer_count;
-    for (const auto& layer : print.wipe_tower_data().tool_changes)
+    const auto& tower = print.wipe_tower_data();
+    for (const auto& layer : tower.tool_changes)
         for (const auto& action : layer)
             slice_result.tower_toolchange_count += action.gcode.find("; CP TOOLCHANGE START") != std::string::npos;
+    // Type 2 emits the scheduled final unload outside the per-layer tower actions.
+    if (print.wipe_tower_type() == WipeTowerType::Type2 && tower.final_purge)
+        slice_result.tower_toolchange_count += tower.final_purge->gcode.find("; CP TOOLCHANGE START") != std::string::npos;
     slice_result.content.assign(std::istreambuf_iterator<char>(gcode), std::istreambuf_iterator<char>());
     return slice_result;
 }
@@ -182,6 +186,7 @@ DynamicPrintConfig multi_nozzle_print_config()
                                                                            0.0, 280.0, 280.0, 0.0 }));
     config.set_key_value("flush_multiplier", new ConfigOptionFloats({ 0.3, 0.3 }));
     config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats({150.0}));
     return config;
 }
 
@@ -512,6 +517,7 @@ TEST_CASE("wipe tower exclusion retains native infill and object flushing", "[sl
     auto* wiping_object = model.add_object(*model.objects.front());
     wiping_object->instances.front()->set_offset({200.0, 100.0, 0.0});
     auto config = multi_nozzle_print_config();
+    config.set_key_value("printable_area", new ConfigOptionPoints({{0, 0}, {240, 0}, {240, 200}, {0, 200}}));
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
     config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75, 1.75}));
     config.set_key_value("filament_colour", new ConfigOptionStrings({"#FF0000", "#0000FF", "#00FF00"}));
@@ -585,6 +591,8 @@ TEST_CASE("wipe tower exclusion preserves pre-tower machine hooks", "[slicing][w
     setup_test_dirs();
     const auto tower_type = GENERATE(WipeTowerType::Type1, WipeTowerType::Type2);
     auto model = load_two_extruder_model();
+    // Orca takes traditional timelapse photos with the nozzle used on the most layers.
+    model.objects.front()->instances.front()->set_scaling_factor({1., 1., 3.});
     auto config = multi_nozzle_print_config();
     config.set_key_value("filament_soluble", new ConfigOptionBools({false, false}));
     config.set_key_value("enable_prime_tower", new ConfigOptionBool(true));

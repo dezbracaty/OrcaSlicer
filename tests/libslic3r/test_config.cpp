@@ -810,8 +810,14 @@ TEST_CASE("disabled wipe tower exclusion preserves legacy configuration archives
     const std::string key = "filament_exclude_from_wipe_tower";
     const auto* extension = print_config_def.get(key);
     REQUIRE(extension != nullptr);
-    for (const auto& [name, definition] : print_config_def.options)
-        if (name != key) CHECK(extension->serialization_key_ordinal > definition.serialization_key_ordinal);
+    for (const auto& [name, definition] : print_config_def.options) {
+        if (name == "wipe_tower_position_mode") {
+            // This option was appended after the exclusion option shipped.
+            CHECK(definition.serialization_key_ordinal == extension->serialization_key_ordinal + 1);
+        } else if (name != key) {
+            CHECK(extension->serialization_key_ordinal > definition.serialization_key_ordinal);
+        }
+    }
     // These were adjacent before the extension; preserve the old binary IDs.
     CHECK(print_config_def.get("filament_fiber_feed_correction")->serialization_key_ordinal ==
           print_config_def.get("filament_process_type")->serialization_key_ordinal + 1);
