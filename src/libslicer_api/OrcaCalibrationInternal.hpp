@@ -1,6 +1,6 @@
 #pragma once
 
-#include <libslicer/Calibration.hpp>
+#include <libslicer/api/Calibration.hpp>
 #include "Plater.hpp"
 #include "libslic3r/ContinuousFiber/FiberCalibrationPlan.hpp"
 

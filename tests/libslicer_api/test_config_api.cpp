@@ -2,9 +2,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include <libslicer/Config.hpp>
-#include <libslicer/Calibration.hpp>
-#include <libslicer/Library.hpp>
+#include <libslicer/api/Config.hpp>
+#include <libslicer/api/Calibration.hpp>
+#include <libslicer/api/Library.hpp>
 
 #include <miniz.h>
 #include <nlohmann/json.hpp>

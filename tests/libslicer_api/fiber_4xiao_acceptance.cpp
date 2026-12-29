@@ -1,6 +1,6 @@
 // Shared 4xiao model regressions, independent of planner pass/fail decisions.
 // Reports and G-code remain in the build tree.
-#include <libslicer/Library.hpp>
+#include <libslicer/api/Library.hpp>
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/clipper.hpp"
 #include "libslic3r/BoundingBox.hpp"

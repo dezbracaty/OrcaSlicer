@@ -88,7 +88,7 @@ target_link_libraries(libslicer_example PRIVATE libslicer::libslicer)
 ```
 
 ```cpp
-#include <libslicer/Library.hpp>
+#include <libslicer/api/Library.hpp>
 #include <iostream>
 #include <utility>
 #include <vector>
@@ -160,6 +160,23 @@ applications on macOS/Linux, configure the runtime loader search path or bundle
 the shared library. `CMAKE_PREFIX_PATH` finds the SDK at configure time; it does
 not deploy runtime libraries or data.
 
+A separate consumer can cut a mesh with just the function header. Build this
+as another executable linked to `libslicer::libslicer`.
+
+```cpp
+#include <libslicer/function/PlaneCut.hpp>
+
+int main()
+{
+    libslicer::PlaneCutRequest request;
+    // Closed tetrahedron crossing the default plane z == 0.
+    request.mesh.vertices = {{0, 0, -1}, {2, 0, -1}, {0, 2, -1}, {0, 0, 1}};
+    request.mesh.triangles = {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}};
+    const auto result = libslicer::cut_mesh_with_plane(request);
+    return result && !result.upper.empty() && !result.lower.empty() ? 0 : 1;
+}
+```
+
 Source-tree integration can use the same public API:
 
 ```cmake
@@ -186,11 +203,11 @@ location, and working-directory-relative `share/libslicer` or
 resource root explicitly, as in the example. `find_package` also exposes
 `LIBSLICER_RESOURCE_DIR` to the consuming CMake project.
 
-- [`Library.hpp`](include/libslicer/Library.hpp): machine/preset selection, active
-  configuration, slicing, G-code preview, 3MF import, and mesh cutting. Check
+- [`Library.hpp`](include/libslicer/api/Library.hpp): machine/preset selection, active
+  configuration, slicing, G-code preview, and project import and export. Check
   result success, cancellation, and diagnostics; warnings may accompany success.
   `Library::open` returns null on initialization failure.
-- [`Config.hpp`](include/libslicer/Config.hpp): settings metadata, edits,
+- [`Config.hpp`](include/libslicer/api/Config.hpp): settings metadata, edits,
   validation, and independent configuration snapshots. Pass a snapshot to each
   slice. Material slots and physical tool IDs are distinct; use explicit tool
   mappings rather than inferring tools from material types.
@@ -200,7 +217,14 @@ resource root explicitly, as in the example. `find_package` also exposes
   firmware: fiber export still requires a configured protocol and cut command.
   The shared CFSYS materials allow all six P3 tool bits (`filament_printable=63`);
   machine capabilities still enforce Alpha500's dedicated tool roles.
-- [`Toolpath.hpp`](include/libslicer/Toolpath.hpp): preview data for rendering.
+- [`Calibration.hpp`](include/libslicer/api/Calibration.hpp): calibration
+  operations and the owning task and preparation result.
+- [`PlaneCut.hpp`](include/libslicer/function/PlaneCut.hpp): standalone plane
+  cutting in model-local coordinates. Call `cut_mesh_with_plane(request)`
+  directly; it requires neither a Library instance nor printer profiles.
+- [`types/`](include/libslicer/types): request, result, callback, and shared data
+  headers. Including these does not pull in business API headers.
+- [`Toolpath.hpp`](include/libslicer/types/Toolpath.hpp): preview data for rendering.
   Logical motions and render segments have separate counts; retain the preview
   handle while using its data.
 - `slice`, `load_gcode_preview`, and `import_project` are synchronous. Run long
@@ -329,7 +353,7 @@ regression inputs.
 
 ## Manual calibration API
 
-本文对应 `include/libslicer/Calibration.hpp`、`Library.hpp` 及 GeoPlatform App 的 `SlicingBackend.hpp`，用于调用方接入。
+本文对应 `include/libslicer/api/Calibration.hpp`、`include/libslicer/api/Library.hpp` 及 GeoPlatform App 的 `SlicingBackend.hpp`，用于调用方接入。
 
 ### 范围与命名
 
@@ -351,10 +375,11 @@ regression inputs.
 ### 头文件与链接
 
 ```cpp
-#include <libslicer/Calibration.hpp>
+#include <libslicer/api/Calibration.hpp>
+#include <libslicer/api/Library.hpp>
 ```
 
-该头文件包含 `Library.hpp`，无需引用内部 `libslic3r` 或 wxWidgets 头文件。
+校准接口使用 `Calibration.hpp` 声明的请求和结果类型。构造 `LibraryOptions`、调用 `Library::open` 及其他 `Library` 方法时，直接包含 `Library.hpp`。这两个公开头文件可用于独立的 SDK 调用方。
 
 ```cmake
 find_package(libslicer CONFIG REQUIRED)
@@ -560,7 +585,8 @@ SDK 回调在执行 API 的线程调用；App 服务则在切片工作线程调�
 保存为 `main.cpp`，参数为资源根目录和输出目录。示例使用 SDK 随附的 Flashforge AD5X 0.4 配置；接入应用时应替换为用户当前选择。
 
 ```cpp
-#include <libslicer/Calibration.hpp>
+#include <libslicer/api/Calibration.hpp>
+#include <libslicer/api/Library.hpp>
 #include <atomic>
 #include <filesystem>
 #include <iostream>

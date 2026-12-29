@@ -1,4 +1,4 @@
-#include <libslicer/Config.hpp>
+#include <libslicer/api/Config.hpp>
 
 #include <libslic3r/Config.hpp>
 #include <libslic3r/Preset.hpp>

@@ -318,6 +318,19 @@ if(LIBSLICER_INSTALL_MACOS_OCCT_RUNTIME)
     configure_file(cmake/InstallMacOSOCCT.cmake.in InstallMacOSOCCT.cmake @ONLY)
     install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallMacOSOCCT.cmake")
 endif()
+# Retire the four former root headers when upgrading an existing SDK.
+set(_libslicer_install_include_dir "${CMAKE_INSTALL_INCLUDEDIR}")
+if(NOT IS_ABSOLUTE "${_libslicer_install_include_dir}")
+    set(_libslicer_install_include_dir "\${CMAKE_INSTALL_PREFIX}/${_libslicer_install_include_dir}")
+endif()
+install(CODE "
+    file(REMOVE
+        \"\$ENV{DESTDIR}${_libslicer_install_include_dir}/libslicer/Library.hpp\"
+        \"\$ENV{DESTDIR}${_libslicer_install_include_dir}/libslicer/Calibration.hpp\"
+        \"\$ENV{DESTDIR}${_libslicer_install_include_dir}/libslicer/Config.hpp\"
+        \"\$ENV{DESTDIR}${_libslicer_install_include_dir}/libslicer/Toolpath.hpp\"
+    )
+")
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/libslicer"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )

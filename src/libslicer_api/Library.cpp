@@ -1,6 +1,7 @@
 #include <nanosvg/nanosvg.h>
 
-#include <libslicer/Library.hpp>
+#include <libslicer/api/Library.hpp>
+#include <libslicer/function/PlaneCut.hpp>
 #include "OrcaCalibrationInternal.hpp"
 
 #include <libslic3r/PresetBundle.hpp>

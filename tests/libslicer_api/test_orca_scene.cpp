@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-#include <libslicer/Calibration.hpp>
+#include <libslicer/api/Calibration.hpp>
+#include <libslicer/api/Library.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Preset.hpp>
 #include <libslic3r/Format/bbs_3mf.hpp>

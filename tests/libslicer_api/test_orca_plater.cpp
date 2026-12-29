@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-#include <libslicer/Calibration.hpp>
+#include <libslicer/api/Calibration.hpp>
+#include <libslicer/api/Library.hpp>
 #include "libslicer_api/Plater.hpp"
 #include <libslic3r/Utils.hpp>
 #include <libslic3r/GCode/GCodeProcessor.hpp>

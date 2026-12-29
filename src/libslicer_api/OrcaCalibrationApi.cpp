@@ -1,4 +1,5 @@
 #include "OrcaCalibrationInternal.hpp"
+#include <libslicer/api/Config.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
