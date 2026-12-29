@@ -122,13 +122,29 @@ std::string locate_resource_directory(const std::string& override_directory)
 #ifdef LIBSLICER_DEFAULT_RESOURCE_DIR
     candidates.emplace_back(LIBSLICER_DEFAULT_RESOURCE_DIR);
 #endif
-    candidates.push_back(fs::current_path() / "share/libslicer");
-    candidates.push_back(fs::current_path() / "resources/libslicer");
-
     for (const fs::path& candidate : candidates) {
-        const fs::path normalized = fs::absolute(candidate).lexically_normal();
+        if (!candidate.is_absolute()) {
+            continue;
+        }
+        const fs::path normalized = candidate.lexically_normal();
         if (is_resource_root(normalized)) {
             return normalized.string();
+        }
+    }
+
+    // A launcher can leave the process in a directory that has been removed.
+    std::error_code cwd_error;
+    if (const fs::path cwd = fs::current_path(cwd_error); !cwd_error) {
+        candidates.emplace_back("share/libslicer");
+        candidates.emplace_back("resources/libslicer");
+        for (const fs::path& candidate : candidates) {
+            if (candidate.is_absolute()) {
+                continue;
+            }
+            const fs::path normalized = (cwd / candidate).lexically_normal();
+            if (is_resource_root(normalized)) {
+                return normalized.string();
+            }
         }
     }
     throw std::runtime_error("Unable to locate the resources installed with libslicer");
