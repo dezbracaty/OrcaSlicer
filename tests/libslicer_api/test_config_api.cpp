@@ -543,6 +543,7 @@ TEST_CASE("imported single material plate follows P3 material bindings", "[libsl
         request.project_semantics = libslicer::encode_project_plate_semantics(plate);
         CHECK_FALSE(library->slice(request).success);
     }
+    input.close();
     if (sliced.output.ownership == libslicer::OutputArtifactOwnership::LibraryTemporary)
         std::filesystem::remove(sliced.output.path);
 }
@@ -2255,6 +2256,7 @@ TEST_CASE("ordinary multi-tool printing uses configured clearance without fiber"
     }
     CHECK(protected_changes > 1);
     CHECK_FALSE(restore.has_value());
+    input.close();
     std::filesystem::remove(sliced.output.path);
 }
 
@@ -2379,6 +2381,7 @@ TEST_CASE("A500 wipe towers preserve deposition while protecting physical tool c
             CHECK(changes == baseline_changes);
             CHECK(protected_changes == changes.size());
         }
+        input.close();
         std::filesystem::remove(result.output.path);
     }
 }
@@ -2560,6 +2563,7 @@ TEST_CASE("CFSYS export restores legacy toolchange clearance and fan channels", 
     REQUIRE(changes > 1);
     CHECK(restored == (clearance > 0 ? changes : 0));
     CHECK_FALSE(restore_z.has_value());
+    input.close();
     if (!output) std::filesystem::remove(result.output.path);
 }
 
@@ -4489,6 +4493,7 @@ TEST_CASE("inactive fiber infill settings do not prevent contour slicing", "[lib
     CHECK(gcode.find("purpose=contour") != std::string::npos);
     CHECK(gcode.find("fiber_minimum_segment_length =") == std::string::npos);
     CHECK(gcode.find("fiber_maximum_turn_angle =") == std::string::npos);
+    input.close();
     std::filesystem::remove(result.output.path);
     if (!result.gcode_3mf.path.empty()) std::filesystem::remove(result.gcode_3mf.path);
 }
@@ -6591,6 +6596,7 @@ TEST_CASE("native project semantics preserve mirrored painted volume frames", "[
     auto variable=library->slice(request);for(const auto& d:variable.diagnostics)INFO(d.message);REQUIRE(variable.success);CHECK(variable.summary.layer_count>baseline.summary.layer_count);
     request.objects.front().volumes.front().facet_labels.bitstream={0,0,1,1}; // Extension marker without its following nibble.
     CHECK_FALSE(library->slice(request).success);
+    input.close();
     for(const auto* result:{&baseline,&negative,&variable})if(result->output.ownership==libslicer::OutputArtifactOwnership::LibraryTemporary)std::filesystem::remove(result->output.path);
 }
 

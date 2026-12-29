@@ -1150,7 +1150,7 @@ TEST_CASE("TextureDisplacement: the step cutter turns a stepped field into walls
     // Square posts 1.2 mm wide on a 2 mm pitch, as a binary field: a step everywhere along the post
     // edges, flat everywhere else. 1 mm triangles, so every post edge crosses several of them.
     constexpr float RELIEF = 0.4f, SIZE = 6.f, STEP_W = 0.05f, GAP = 0.075f;
-    const auto      posts = [](float x, float y) {
+    const auto      posts = [RELIEF = RELIEF](float x, float y) {
         const float fx = std::fmod(std::fmod(x, 2.f) + 2.f, 2.f), fy = std::fmod(std::fmod(y, 2.f) + 2.f, 2.f);
         return (fx > 0.4f && fx < 1.6f && fy > 0.4f && fy < 1.6f) ? RELIEF : 0.f;
     };
@@ -2204,7 +2204,7 @@ TEST_CASE("baking an asymmetric image puts the top of the image at the top of th
         for (int i = 0; i <= STEPS; ++i)
             wall.vertices.emplace_back(-SPAN / 2.f + SPAN * float(i) / float(STEPS), 0.f,
                                        SPAN * float(j) / float(STEPS));
-    const auto at = [](int i, int j) { return j * (STEPS + 1) + i; };
+    const auto at = [STEPS = STEPS](int i, int j) { return j * (STEPS + 1) + i; };
     for (int j = 0; j < STEPS; ++j)
         for (int i = 0; i < STEPS; ++i) {
             // Wound so that (+x) x (+z) = -y: the wall faces -Y, away from the origin.

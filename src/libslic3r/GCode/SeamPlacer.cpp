@@ -1761,7 +1761,7 @@ std::optional<std::pair<size_t, size_t>> SeamPlacer::find_next_seam_in_layer(
   size_t nearest_point_index = none;
   visit_nearby_points(*layers[layer_idx].points_tree, projected_position, max_distance,
                       [&layers, &comparator, &projected_position, &continuation, layer_idx, &best_nearby_point_index,
-                       &nearest_point_index](size_t nearby_point_index) {
+                       &nearest_point_index, none = none](size_t nearby_point_index) {
     // Points off the continuation are skipped before the first point is taken, as they were removed before the scan.
     if (!continuation.empty() &&
         std::find(continuation.begin(), continuation.end(),
