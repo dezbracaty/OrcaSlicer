@@ -7,6 +7,10 @@
         {
             "name": "CFSYS Alpha500 Printer",
             "sub_path": "machine/CFSYS Alpha500.json"
+        },
+        {
+            "name": "A500 neo",
+            "sub_path": "machine/A500 neo.json"
         }
     ],
     "process_list": [
@@ -154,6 +158,10 @@
         {
             "name": "CFSYS Alpha500 0.4 nozzle",
             "sub_path": "machine/CFSYS Alpha500 0.4 nozzle.json"
+        },
+        {
+            "name": "A500 neo 0.4 nozzle",
+            "sub_path": "machine/A500 neo 0.4 nozzle.json"
         }
     ]
 }
